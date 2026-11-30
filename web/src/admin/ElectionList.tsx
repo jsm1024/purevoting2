@@ -18,7 +18,11 @@ export default function ElectionList() {
   const [items, setItems] = useState<Election[]>();
   const [nodesOpen, setNodesOpen] = useState(false);
   useEffect(() => {
-    api.listElections().then(setItems);
+    api.listElections().then((list) =>
+      // newest first
+      setItems([...list].sort((a, b) =>
+        b.created_at.localeCompare(a.created_at) || b.election_id.localeCompare(a.election_id))),
+    );
   }, []);
 
   if (!items)
