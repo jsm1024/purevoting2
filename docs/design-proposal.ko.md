@@ -1,10 +1,10 @@
 # PureVoting 2.0 설계안
 
-> 기준일 2026-12-07 · 기준 커밋 `038e33a`(main, 코드는 `66d37f8`과 같고 문서만 다름) · 계약 `contracts/` v1.2.6 · 범위 결정 D-31 반영(2026-11-27) · 결함 시험 본 실행 반영(2026-11-29, 커밋 `51c43eb`) · 확정 거부 시험 반영(2026-12-01) · 반복 실행(seed 2–3) 반영(2026-12-01, 커밋 `038e33a`) · Helios 비교 실험 반영(2026-12-04)
+> 기준일 2026-12-08 · 기준 커밋 `038e33a`(main, 코드는 `66d37f8`과 같고 문서만 다름) · 계약 `contracts/` v1.2.6 · 범위 결정 D-31 반영(2026-11-27) · 결함 시험 본 실행 반영(2026-11-29, 커밋 `51c43eb`) · 확정 거부 시험 반영(2026-12-01) · 반복 실행(seed 2–3) 반영(2026-12-01, 커밋 `038e33a`)
 >
 > 이 문서는 그동안의 작업을 따라오지 않은 분이 프로젝트 전체를 한 번에 파악할 수 있도록 쓴 요약입니다.
 > 세부 규칙의 기준은 `contracts/`(인터페이스), `docs/decisions.md`(결정 D-01–D-31), `docs/threat-model.md`(위협 모델)이며,
-> 이 문서와 다르면 그쪽이 맞습니다. "구현됨"이라고 쓴 항목은 2026-11-24에 코드에서 확인한 것이고(7.3절의 결함 시험은 2026-11-29와 12-01, 7.4절의 확정 거부 시험은 2026-12-01, 7.6절의 Helios 비교는 2026-12-04 실행),
+> 이 문서와 다르면 그쪽이 맞습니다. "구현됨"이라고 쓴 항목은 2026-11-24에 코드에서 확인한 것이고(7.3절의 결함 시험은 2026-11-29와 12-01, 7.4절의 확정 거부 시험은 2026-12-01 실행),
 > 확인하지 못한 것은 **(미확인)** 으로 표시했습니다. 실행 방법은 `docs/deployment.ko.md`에 있습니다.
 
 ## 목차
@@ -16,7 +16,7 @@
 5. 주요 설계 결정 요약
 6. 구현 현황
 7. 시험과 검증 결과
-8. 남은 일정과 과제
+8. 기능별 코드 위치
 
 ---
 
@@ -65,43 +65,20 @@ PureVoting 2.0은 **일회용 링크로 투표하는 온라인 투표 시스템*
 
 ### 2.1 구성도
 
-```mermaid
-flowchart LR
-  subgraph PUB["공개 입구 (D-29)"]
-    NG["web: nginx<br/>빌드된 웹 + /v1/ + /ledger/v1/{events,nodes}"]
-  end
-  V["투표자 브라우저"] --> NG
-  S["기관 직원 브라우저<br/>(선관위 관리자 / 참관·중립 승인자)"] --> NG
+![PureVoting 2.0 시스템 구조: 신뢰 영역, 구성 요소, 9단계 데이터 흐름](images/architecture.ko.png)
 
-  subgraph COMM["선관위 (org_commission)"]
-    CORE["Core API (FastAPI)"]
-    DB[("PostgreSQL<br/>credential / ballot 스키마")]
-    N1["검증 노드 node-commission"]
-  end
-  subgraph NEUT["중립 기관 (org_neutral)"]
-    GW["원장 게이트웨이"]
-    N3["검증 노드 node-neutral"]
-  end
-  subgraph OBS["참관 기관 (org_observer)"]
-    RE["규칙 엔진 R1–R5"]
-    AR["템플릿 감사 보고서 생성기<br/>(audit-agent)"]
-    N2["검증 노드 node-observer<br/>(고정 노드 1순위)"]
-  end
+점선 상자는 기관(신뢰 영역)이고, 회색은 운영자(선관위), 파란색은 독립 기관입니다. 실선 화살표는 쓰기·기록, 점선 화살표는 독립 읽기입니다. 번호는 선거 한 번의 순서입니다: ① 명단 등록 → ② 명단 확정과 명단 해시 기록 → ③ 1회용 링크 발송 → ④ 링크 사용과 암호화된 표 제출 → ⑤ 표 이벤트 배치와 머클 루트 기록 → ⑥ 체크포인트 스냅샷 해시 기록 → ⑦ 규칙 엔진 R1–R5 검사 → ⑧ 세 기관 복호화 조각 제출 → ⑨ 확정 관문.
 
-  NG -->|"/v1/"| CORE
-  NG -->|"읽기 2개, 읽기 전용 키"| GW
-  CORE --- DB
-  CORE -->|"outbox: 원장 이벤트"| GW
-  GW -->|"트랜잭션"| N3
-  N1 <-->|"Clique 합의"| N2
-  N2 <--> N3
-  N1 <--> N3
-  CORE -.->|"생성 인자 대조(직접 읽기)"| N2
-  RE -->|"체크포인트 view"| CORE
-  RE -->|"이벤트·앵커 조회, finding 기록"| GW
-  RE -.->|"직접 읽기"| N2
-  AR -.-> CORE
-```
+그림은 발표용으로 줄인 것이며, 코드 기준으로 보면 다음이 생략되거나 단순화돼 있습니다.
+
+- **공개 입구:** 투표자와 직원 브라우저는 모두 nginx 웹 서비스(`web/nginx.conf`) 한 곳으로 들어오며, 기관 브라우저는 여기서 원장 게이트웨이의 `/ledger/v1/events`·`/ledger/v1/nodes`를 읽기 전용 키로 읽어 복호화 전에 개표 대상을 원장과 대조합니다.
+- **링크 발송기:** 별도 서비스가 아니라 Core 안의 모듈(`core/app/mailer.py`)입니다. CSV는 항상 만들어지고, 메일은 SMTP 설정이 있을 때만 나갑니다.
+- **두 스키마:** 실제 이름은 `credential`(자격 영역)과 `ballot`(투표함)입니다. 투표함에 들어가는 것은 투표권 해시 `H(credential)`과 암호화된 표입니다.
+- **Core의 직접 읽기:** Core도 고정 노드(참관 기관 노드 1순위)를 직접 읽어 선거 생성 인자를 대조합니다(`core/app/creation_check.py`). Core는 게이트웨이 조회 API로 outbox와 원장 기록도 대조합니다(`core/app/ledger_compare.py`).
+- **finding 경로:** 규칙 엔진은 서명한 finding을 게이트웨이를 거쳐 계약에 기록한 뒤, 같은 본문을 Core에 저장합니다(`POST /internal/v1/findings`). Core는 체인 기록의 해시와 같을 때만 저장합니다. 규칙 엔진의 독립성은 Core view가 아니라 고정 노드를 직접 읽는 데서 나옵니다.
+- **계약:** 그림의 상태 기계·체크포인트·finding 기록 외에 기관 레지스트리, 투표 이벤트 앵커, 확정 조건 검사도 계약에 있습니다(8.4절).
+- **생략된 단계:** 선거 생성(①의 앞), ③ 단계의 토큰 집합 루트 기록, ⑦과 ⑧ 사이의 마감(`CLOSE_FINAL` 체크포인트)이 그림에 없습니다(3절).
+- **⑨ 확정 관문:** FAIL만이 아니라 해결 안 된 INCONCLUSIVE, `TALLY` 체크포인트의 R1–R5 finding 누락, 결과 해시 불일치도 거부하며, Core와 계약이 두 번 검사합니다(3.7절).
 
 스마트 계약 `PureVotingLedger`는 세 검증 노드가 이루는 체인 위에 하나 배포됩니다.
 
@@ -297,7 +274,7 @@ Core는 finding을 숨기거나 바꿀 수 없습니다(본문 해시가 체인 
 | D-30 | 표의 비밀 | 세 기관 키의 합으로 암호화한 지수형 ElGamal 표, 후보별 합계만 조각으로 복호화. v1.7: 기관별 계정과 브라우저 복호화 |
 | D-31 | 이번 버전의 범위 | 기관 서명을 거치는 명단 정정·무효와 finding 서명 검토(확정 정족수 포함)를 범위에서 제외. 선거 흐름에 필요하지 않음(팀장 결정) |
 
-D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 공개)은 `BALLOT_SCHEME=SEALED_BOX_V1`로 되돌릴 때만 적용되는 이전 방식이며, 그 구현은 팀장 PC의 `sealedbox-baseline` 태그로 보관돼 있습니다(GitHub에는 올리지 않음).
+D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 공개)은 `BALLOT_SCHEME=SEALED_BOX_V1`로 되돌릴 때만 적용되는 이전 방식이며, 그 구현은 팀장 PC의 `sealedbox-baseline` 태그로 보관돼 있습니다(GitHub에는 올리지 않음). main 코드에도 이전 방식이 선택지로 남아 있으며 `core/app/config.py`의 기본값은 `SEALED_BOX_V1`입니다. compose 파일이 `BALLOT_SCHEME=ELGAMAL_ED25519_V1`을 넘기므로 시연과 시험은 모두 ElGamal로 실행했습니다.
 
 ---
 
@@ -377,7 +354,6 @@ D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 �
 | 11-29 | 결함 시험 본 실행: 15개 변형, 시연 설정, seed 1(7.3절) |
 | 11-30 | PR #15(템플릿 감사 보고서 + 평가 도구) 병합 |
 | 12-01 | 확정 거부 시험(E2): T08a·T08b(7.4절). 시간에 민감한 6개 변형 반복 실행(seed 2–3, 7.3절) |
-| 12-04 | Helios 비교 실험: 같은 운영자 조작 10가지(7.6절) |
 
 ### 7.2 종단간 확인(시연 스택)
 
@@ -446,7 +422,7 @@ D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 �
 | T15d | 일치 | 일치 | R1–R5 PASS(계약이 거부) |
 
 - 12회 모두 seed 1과 같은 이유로 900초 안에 판정이 오지 않아 처음에는 FAIL로 기록됐고, 판정이 저장된 뒤 같은 판정 코드로 다시 판정해 **12회 모두 라벨과 일치**했습니다. seed 3의 T15b·T15c·T15d는 첫 재판정 때도 판정이 아직 없어서, 나중에 한 번 더 재판정했습니다.
-- seed 1까지 합치면 **27회 실행 중 27회 일치**이고, 그중 21회는 900초 대기를 넘겨 나중에 재판정한 것입니다. 판정 지연의 원인 확인과 단축은 남은 과제입니다(8절).
+- seed 1까지 합치면 **27회 실행 중 27회 일치**이고, 그중 21회는 900초 대기를 넘겨 나중에 재판정한 것입니다. 판정 지연의 원인 확인과 단축은 남은 과제입니다.
 
 - **기록:** 실행 기록(커밋, seed, 설정, 선거 ID, 실행 당시의 finding과 판정), 다시 판정한 결과 요약, 다시 판정 뒤 저장된 finding 전체, 이미지 ID는 팀장 PC에 보관했습니다. 저장소에는 올리지 않았습니다. 처음 FAIL이었던 9개의 실행 기록에는 처음 판정이 그대로 남아 있고, 최종 판정은 다시 판정한 결과 요약에 있습니다. 저장된 finding으로 오프라인에서 다시 판정해도 같은 결과가 나옵니다.
 
@@ -476,69 +452,205 @@ D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 �
 | 규칙 엔진 시험 | 636건 통과(PR #15를 합친 기준) |
 | 웹 시험 | 51건 통과(해시·ElGamal 공유 벡터, 기관 복호화 검사 포함) |
 | PR #10, #13 | 11-24 병합 |
-| PR #14 (T15 라벨) | 11-27 병합 (설명 문구 후속 수정 요청) |
+| PR #14 (T15 라벨) | 11-27 병합. 설명 문구 후속 수정은 PR #16(열림, 라벨 값은 그대로) |
 | PR #15 (템플릿 감사 보고서 + 평가 도구) | 11-30 병합. 남은 문제 1건: 계약을 다시 배포하면 감사 보고서 생성기가 저장된 상태의 배포 식별값(`AUDIT_DEPLOYMENT_ID`)이 달라 시작을 거부하고 재시작을 반복함. 상태 볼륨(`audit-agent-state`)을 지우기 전까지 계속되며(`rules/purevoting_rules/audit_store.py`), 후속 수정 대상 |
-| PR #7 (Docker 증거 수집 보조) | rebase 필요 |
+| PR #7 (Docker 증거 수집 보조) | 12-08 닫음: PR #12·#15와 통합 실행이 대신함 |
 
 체인 측정(`ledger/measurements/README.md`, 11-08 한 PC에서 2회): 블록 주기 1초, 검증 노드 1개를 꺼도 체인 지속, 2개를 끄면 정지, 관측된 reorg 깊이 0. 관측값이며 증명된 상한이 아닙니다.
 
-### 7.6 Helios 비교 실험(12-04)
+---
 
-**목적:** "보통의 온라인 투표보다 운영자 조작에 강하다"는 주장을, 대표적인 웹 투표 시스템 Helios(B. Adida, USENIX Security 2008)에 같은 조작을 넣어 비교했습니다.
+## 8. 기능별 코드 위치
 
-**방법**
+이 절은 주요 기능이 저장소의 어느 파일에 있는지 정리한 것입니다. 경로는 저장소 루트 기준이며, main의 `git ls-files`로 모두 존재를 확인했습니다. 함수·클래스 이름은 찾아가기 쉽도록 적은 것이고, 줄 번호는 바뀔 수 있어 적지 않았습니다. 범위에서 제외했거나 구현되지 않은 항목은 6.2–6.3절에서 이미 밝힌 것만 표시했습니다.
 
-- **대상:** Helios는 `benadida/helios-server` 커밋 `4b5956d`를 공식 Dockerfile로 띄웠고 코드는 고치지 않았습니다(신뢰 기관은 기본값인 서버 자체). 우리 쪽은 main `038e33a`의 시연 스택입니다. 둘 다 같은 PC에서 돌렸습니다.
-- **조작 10가지:** 투표 중 유권자 추가(관리자 화면), 유령 유권자 DB 추가, 투표한 유권자 삭제, 표 바꿔치기, 표 1장 삭제, 암호문 변조, 발표 결과 변경, 기간 연장 후 투표, 마감 뒤 표 DB 추가, 시작 전 투표. 정상 선거 1개를 기준으로 함께 돌렸습니다.
-- **같은 권한:** 관리자 화면 조작은 두 시스템 모두 관리자 계정 하나로, DB 조작은 DB 최고 관리자 권한으로 넣었습니다. 다른 기관의 노드와 열쇠는 건드리지 않았습니다.
-- **판정 5단계:** A 사전 차단 / B 자동 탐지(사람 없이 기록·확정 차단) / C 누군가 검증기를 돌리면 탐지 / D 피해 투표자가 자기 추적번호를 확인해야 탐지 / E 탐지 안 됨.
-- **공정성:** 두 시스템의 예상 판정을 실행 전에 적고 해시(SHA-256)를 남겼습니다. Helios는 조작마다 검증기 전체 검사와 피해 투표자 추적번호 확인을 모두 했다고 보고 판정했습니다. 우리 쪽은 같은 조작에 해당하는 결함 시험(7.3절) 결과를 옮겼고, 대응되는 시험이 없던 "표 1장 삭제"만 새로 실행했습니다.
+### 8.1 Core API (`core/`)
 
-**결과:** 두 시스템 모두 실행 전 예측과 같았습니다.
-
-| 조작 | Helios | PureVoting 2.0 |
+| 기능 | 파일 | 주요 함수·항목 |
 |---|---|---|
-| 투표 중 유권자 추가(관리자 화면) | E | A (명단 확정 뒤 변경 거부, T05-api) |
-| 유령 유권자 DB 추가 | E | B (R4·R5 FAIL, T05-db-add) |
-| 투표한 유권자 삭제(관리자 화면) | D | A (명단 확정 뒤 변경 거부) |
-| 표를 다른 후보의 유효한 표로 바꿔치기(DB) | D | B (R5 FAIL, T08c) |
-| 표 1장 DB 삭제 | D | B (R3·R5 FAIL, 새로 실행) |
-| 표 암호문 변조(DB) | C | B (R5 FAIL, T08b) |
-| 발표 결과 숫자 변경(DB) | C | B (R5 FAIL, T15b) |
-| 투표 기간 연장 후 투표(관리자 화면) | E | A (기간 변경 기능 없음, 기간 밖 기록은 Gateway가 거부) |
-| 마감 뒤 표 DB 추가 | E | B (R5 FAIL, T15c) |
-| 시작 전 투표 | A | A (Core가 거부, T04-core) |
-| **사람 없이 막거나 잡음(A+B)** | **1 / 10** | **10 / 10** |
+| 앱 시작, 백그라운드 루프(스케줄러 1초, outbox 1초, outbox–원장 대조 30초), `/healthz`·`/readyz` | `core/app/main.py` | `scheduler_tick`, `lifespan`, `readyz`(DB·체인 설정·마이그레이션 확인) |
+| 설정(환경 변수) | `core/app/config.py` | `Settings`(`gateway_url`, 서비스 키, `pinned_node_url`, `confirmation_depth`, `creation_check_mode`, `ballot_scheme`, `all_voted_close`, SMTP) |
+| 공개 경로(투표자·개표·로그인) | `core/app/routes_public.py` | `public_election`, `redeem`(`/v1/credentials:redeem`), `ballots`(`/v1/ballots`), `tally_input`, `decryption_share`, `receipt`·`_resolve_anchor`(게이트웨이에 앵커 여부 조회), `login` |
+| 직원 경로(선거·명단·링크·개표·확정·감사 조회) | `core/app/routes_staff.py` | `create_election`, `delete_election`, `replace_roster`, `read_roster`, `freeze`, `close`, `issue_tokens`, `run_tally`, `get_tally`, `finalize`, `staff_view`, `staff_alerts`, `staff_findings` |
+| 내부 경로(규칙 엔진·보고서 생성기·게이트웨이용) | `core/app/routes_internal.py` | `list_elections`, `list_checkpoints`, `read_view`(`?checkpoint=k`), `read_view_row`, `store_finding`, `list_findings`, `get_finding`, `raise_audit_alert`, `list_audit_alerts` |
+| 요청·응답 모델 | `core/app/models.py`, `core/app/schemas.py` | `ElectionCreate`, `RosterIn`, `IssueIn`(`CSV`/`EMAIL`), `RedeemIn`, `BallotIn`, `ShareIn`, `AlertIn`; 계약 JSON Schema 검사(`schemas.errors`) |
+| 선거 생성, `config_hash`, 선거 공개키(세 기관 키의 합) | `core/app/elections.py` | `create`, `config_hash`(`public_key_hash` 포함), `trustee_records`, `to_public`, `to_staff`, `delete` |
+| 생성 인자 대조(고정 노드 직접 읽기, D-26) | `core/app/creation_check.py`, `core/app/chain.py` | `check`, `expected`, `compare`, `chain_config_diff`; `NodeReader.read_election`(`electionState`·`electionGovernance`, 확정 깊이 D) |
+| 명단 등록·조회·고정, 명단 해시 | `core/app/elections.py`, `core/app/hashing.py` | `replace_roster`, `read_roster`, `freeze`(`ROSTER_FROZEN`); `roster_hash` |
+| 일회용 링크 발급, 토큰 집합 루트, CSV | `core/app/elections.py`, `core/app/ids.py` | `issue_tokens`(`TOKEN_BATCH_ISSUED`), `to_csv`, `IssueCache`(CSV 15분 메모리 보관); `token128`; `hashing.token_set_root` |
+| 링크 메일 발송(D-16) | `core/app/mailer.py` | `configured`, `message`, `send_links`(STARTTLS, 재연결 한도, 45초 마감) |
+| redeem(토큰 USED + 투표권 해시 등록을 한 트랜잭션으로) | `core/app/voting.py` | `redeem`(→ `ballot.register_nullifier`, `TOKEN_USED`) |
+| 투표 접수, ElGamal 0/1·합 증명 검사, 영수증 | `core/app/voting.py`, `core/app/elgamal.py` | `cast`(→ `elgamal.verify_ballot`, `ballot.cast_ballot`, `BALLOT_RECEIVED`), `receipt`; `encrypt_ballot`, `parse_ballot`, `verify_ballot` |
+| 자격–투표 분리(스키마 2개, 잇는 키 없음, D-06·D-07) | `core/db/init/00_roles.sh`, `core/db/init/10_schema.sql` | 역할 `pv2_credential`·`pv2_ballot`·`pv2_core`; 스키마 `credential`(명단·토큰 해시·outbox·체크포인트 등), `ballot`(`credential_issuance`, `ballot_receipts`); `ballot.register_nullifier`·`ballot.cast_ballot`(SECURITY DEFINER), Core는 `ballot` 표에 쓰기 권한 없음 |
+| 원장 이벤트 생성(시스템 이벤트 순번, 투표 이벤트는 구간 시각·무작위 ID) | `core/app/ledger.py` | `emit_system`, `emit_voter`, `_next_seq` |
+| outbox 전달·순서(구간 단위, 투표 이벤트 섞기, 엄격/허용 전이 처리) | `core/app/outbox.py`, `core/app/gateway.py` | `next_unit`(`SystemRandom().shuffle`), `deliver`, `apply_outcome`, `deliver_all`, `STRICT_KEPT`; `GatewayClient.submit_events` |
+| 선거 상태 전이(개시, 주기 체크포인트, 예정 마감) | `core/app/lifecycle.py`, `core/app/store.py` | `schedule_open`, `advance`, `close`(`ELECTION_CLOSED` → `STATE_CHANGE` → `CLOSE_FINAL`); `set_status`, `load_election` |
+| 체크포인트(PERIODIC / STATE_CHANGE / CLOSE_FINAL / TALLY), 스냅샷 해시 | `core/app/lifecycle.py`, `core/app/views.py`, `core/app/hashing.py` | `commit_checkpoint`, `tables_hash`; `SNAPSHOT_TABLES`(6개 표); `snapshot_hash` |
+| 체크포인트 k 기준 view | `core/app/views.py`, `core/app/routes_internal.py` | `roster`, `token_status`, `credential_issuance`, `ballot_receipts`, `admin_actions`, `rejected_attempts`, `election_config`, `read`; `view_page` |
+| 전원 투표 마감(ALL_VOTED, 결정 v1.5) | `core/app/elections.py`, `core/app/lifecycle.py` | `close_all_voted`, `all_voters_have_tokens`, `lifecycle.close`(사유 `ALL_VOTED`), 설정 `ALL_VOTED_CLOSE` |
+| 개표: 암호문 합산(합계만 복호화), 복호화 조각 접수·검증, 결과 계산 | `core/app/tally.py`, `core/app/elgamal.py` | `elgamal_aggregate`, `tally_input`, `submit_share`, `_elgamal_votes`, `count`, `run_tally`(`TALLY_PUBLISHED`), `_final_checkpoint`; `aggregate`, `verify_share`, `combine` |
+| 기관 복호화 키 등록·명령줄 복호화 | `core/app/scripts/register_trustee.py`, `core/app/scripts/trustee.py`, `core/app/elgamal.py` | `register_trustee.main`; `trustee.keygen`, `ledger_view`, `check`, `decrypt`; `trustee_keygen`, `verify_trustee_key`, `joint_key`, `decryption_share` |
+| 확정 게이트(409 `FINDINGS_UNREVIEWED`) | `core/app/tally.py` | `check_finalizable`, `finalize`, `on_finalized` |
+| finding 본문 저장(체인 기록 해시와 같을 때만, D-24) | `core/app/findings.py`, `core/app/gateway.py` | `store`, `to_stored`; `GatewayClient.finding_record` |
+| outbox–원장 대조(게이트웨이 위조 탐지) | `core/app/ledger_compare.py` | `compare`, `compare_all` |
+| 감사 경보·거부 기록·멱등 키 | `core/app/store.py`, `core/app/routes_internal.py` | `raise_alert`, `record_rejection`, `claim_idempotency_key`; `alerts_of` |
+| 직원 계정·인증·역할(D-17) | `core/app/auth.py`, `core/app/scripts/create_staff.py`, `core/app/routes_staff.py` | `hash_password`, `issue_token`(JWT), `require_staff`(`admin`/`approver`/`auditor`), `require_service`(서비스 키); `create_staff.main`; `ADMIN`, `ANY_STAFF` |
+| 해시 규격(RFC 8785 + SHA-256, 머클, 서명 다이제스트) | `core/app/hashing.py` | `canonical`, `Hc`, `merkle_root`, `set_root`, `leaf_hash`, `receipt_hash`, `ballot_set_root`, `finding_digest` |
+| 트랜잭션·시간·ID 보조 | `core/app/tx.py`, `core/app/timeutil.py`, `core/app/ids.py`, `core/app/db.py`, `core/app/errors.py` | `run`, `run_election`; `floor_bucket`, `ceil_bucket`; `ulid`, `random_id` |
+| DB 스키마·마이그레이션 | `core/db/init/10_schema.sql`, `core/db/migrations/001_elgamal.sql`, `core/db/tests/smoke.sql` | ElGamal 이전 DB용 열·표 추가(`trustees`, `decryption_shares`) |
+| 개발용 가짜 게이트웨이·데모 흐름 | `core/devtools/fake_gateway.py`, `core/devtools/demo_flow.py` | compose `--profile mock`의 `ledger-gateway` |
+| 요청 수 제한 | `web/nginx.conf` | Core 자체 제한은 없음(6.2절). 입구의 `limit_req_zone`(login, voter, receipt, ledger) |
 
-**해석과 한계**
+### 8.2 웹 (`web/`)
 
-- Helios는 "표가 올바르게 세어졌는가"를 누구나 검증할 수 있게 하지만, 명단과 투표 기간은 검증 대상이 아니어서 운영자가 이것을 바꾸면 검증기를 통과합니다. 투표 중 유권자 추가·삭제와 기간 연장은 관리자 화면의 정식 기능으로 운영자 한 명이 승인 없이 할 수 있었습니다.
-- 표의 비밀, 투표자 본인이 하는 종단간 검증, 공개 게시판은 Helios가 우리보다 강하며 이 비교에 넣지 않았습니다.
-- 조작은 우리가 골랐고 우리 시스템이 막도록 설계한 조작 위주라 우리에게 유리할 수 있습니다. 우리 쪽 세 기관 노드도 한 PC에 있어 실제 기관 분리는 시험하지 않았습니다.
-- 계획서, 시나리오, 사전 예측, 원자료는 팀장 PC에 보관했고 저장소에는 올리지 않았습니다.
+| 기능 | 파일 | 주요 함수·항목 |
+|---|---|---|
+| 경로 구성 | `web/src/App.tsx`, `web/src/main.tsx`, `web/src/Home.tsx` | `/vote/:electionId`, `/receipt`, `/admin/login`, `/admin`, `/admin/new`, `/admin/elections/:electionId` |
+| 투표자: 링크 토큰 읽기, 브라우저 투표권 생성, redeem, 투표 | `web/src/voter/VotePage.tsx`, `web/src/api/real.ts` | `VotePage`, `randomCredential`; `getPublicElection`, `redeemToken`, `submitBallot` |
+| 투표자: 브라우저 암호화 | `web/src/crypto/seal.ts`, `web/src/crypto/elgamal.ts` | `sealBallot`(ElGamal 분기); `encryptBallot`(0/1·합 증명) |
+| 투표자: 영수증 확인 | `web/src/voter/ReceiptLookup.tsx`, `web/src/api/real.ts` | `ReceiptLookup`; `getReceipt` |
+| 직원 로그인·화면 틀 | `web/src/admin/Login.tsx`, `web/src/admin/AdminLayout.tsx` | `Login`, `AdminLayout`; `real.login`, `currentAccount` |
+| 선거 만들기·목록 | `web/src/admin/CreateElection.tsx`, `web/src/admin/ElectionList.tsx` | `CreateElection`, `ElectionList` |
+| 명단 올리기·고정, 링크 발급(CSV·메일) | `web/src/admin/RosterSteps.tsx` | `RosterCard`(`parseCsv`, `freezeRoster`), `LinkDeliveryCard`(`issueTokens`) |
+| 선거 상세: 상태, 다음 할 일, 전원 투표 마감, 개표·확정, finding·경보, 복호화 진행 | `web/src/admin/ElectionDetail.tsx`, `web/src/admin/findingText.ts` | `NextAction`, `CloseWhenAllVoted`, `FindingRow`, `AlertsCard`, `DecryptionProgress`; `findingKo`, `observedKo`, `ALERT_KO` |
+| 기관별 화면: 할 일 카드, 노드 3개 상태, 기관 복호화 카드 | `web/src/admin/OrgPanels.tsx` | `OrgTasksCard`, `NodesCard`(`/ledger/v1/nodes`), `LedgerKeyInput`(읽기 전용 키), `TrusteeCard` |
+| 기관 복호화 검사(열쇠 파일은 브라우저에서만, 원장 대조, 증명·합계 재계산, 조각 생성) | `web/src/crypto/trusteeCheck.ts`, `web/src/api/real.ts` | `readTrusteeFile`, `checkTallyInput`, `checkWithFile`, `remember`(localStorage), `shareFor`; `getTallyInput`, `ledgerView`(`/ledger/v1/events`), `submitShare` |
+| 해시(공유 벡터와 같은 규격) | `web/src/crypto/hashing.ts` | `H`, `canonical`, `merkleRoot`, `setRoot`, `receiptHash` |
+| API 연결(실제/목) | `web/src/api/index.ts`, `web/src/api/real.ts`, `web/src/api/mock.ts`, `web/src/api/types.ts` | `VITE_API_MODE` |
+| 공개 입구(nginx, D-29) | `web/nginx.conf`, `web/pv_proxy.conf`, `web/Dockerfile` | `/v1/` 중계, `/ledger/v1/(events|nodes)` GET만, `/internal`·API 문서 404, 요청 수 제한 |
+
+### 8.3 원장 게이트웨이 (`ledger/gateway/`)
+
+| 기능 | 파일 | 주요 함수·항목 |
+|---|---|---|
+| HTTP 서버, 경로, 서비스 키 인증(쓰기 권한 분리) | `ledger/gateway/gw_server.py` | `load_config`, `make_handler`, `caller`(core/rule/agent/auditor 키), `handle_any`(`POST /v1/events`는 Core 키만, `POST /v1/finding-records`는 규칙 엔진 키만), `route_get`, `NOT_IMPLEMENTED`(proposals·reviews 501) |
+| 이벤트 접수·형식 검사, 시스템 이벤트 순번 | `ledger/gateway/gw_engine.py` | `Engine.submit`, `_check_shape`, `_submit_system`, `_admit_system`, `_reject_system` |
+| 투표 이벤트의 기간·중복 검사(D-22), 거부 기록 | `ledger/gateway/gw_engine.py` | `_submit_voter`(`ELECTION_NOT_OPEN` 등), `_make_rejection`, `_pending_rejections` |
+| 투표 이벤트 배치(60초 또는 50건)·머클 루트 앵커 | `ledger/gateway/gw_engine.py`, `ledger/gateway/pv_hash.py` | `_batcher`, `_anchor_batch`, `_send_anchor`(`commitAnchor`), `_finalize_anchor`, `_anchor_failed`, `flush`; `merkle_root` |
+| 이벤트 → 계약 호출, 트랜잭션 전송·확정 깊이 대기, 되돌림 처리 | `ledger/gateway/gw_engine.py`, `ledger/gateway/gw_chain.py`, `ledger/gateway/gw_abi.py` | `_call_for`, `_worker`, `_process_event`, `_finalize_event`, `_handle_revert`, `_poller`; `ChainClient.build_tx`·`send_raw`·`is_confirmed`; `calldata`, `decode_result` |
+| finding 기록 중계 | `ledger/gateway/gw_engine.py` | `record_finding`, `_check_finding_body`(→ 계약 `relayFindingRecord`) |
+| 앵커 거부 시 Core에 경보 | `ledger/gateway/gw_engine.py` | `_notify_core`(`ANCHOR_REJECTED` → `/internal/v1/audit-alerts`) |
+| 조회 API(이벤트, 증명, 거부, 앵커, finding 기록, 체인, 기관, 선거 상태, 노드), 검증 | `ledger/gateway/gw_views.py` | `list_events`, `get_event`, `proof`, `verify`(`/v1/verify`), `list_rejections`, `list_anchors`, `anchor_leaves`, `list_finding_records`, `chain_info`, `organizations`, `election_state`, `nodes`, `health` |
+| 로컬 저장(SQLite) | `ledger/gateway/gw_store.py` | `Store` |
+| 해시·서명 다이제스트 | `ledger/gateway/pv_hash.py` | `canonical`, `Hc`, `set_root`, `finding_digest` |
+| 배포 | `ledger/gateway/Dockerfile`, `ledger/gateway/compose-snippet.yml` | |
+
+### 8.4 스마트 계약 (`ledger/contracts/PureVotingLedger.sol`)
+
+| 기능 | 주요 함수·항목 |
+|---|---|
+| 기관 레지스트리(각 기관 노드 계정이 등록, 전 기관 확인, D-21) | `registerOrgSigner`, `setOperatorOrg`/`confirmOperatorOrg`, `setRuleEngineSigner`/`confirmRuleEngineSigner`, `setGatewayAccount`/`confirmGatewayAccount`, `orgSigner`, `operatorOrg`, `ruleEngineSigner`, `gatewayAccount` |
+| 게이트웨이 계정만 쓰기 | `onlyGateway` |
+| 선거 상태 머신 | `createElection`, `freezeRoster`(명단 해시), `setTokenSetRoot`, `openElection`, `closeElection`(조기 마감은 `EarlyCloseNotImplemented`), `publishTally`, `finalizeElection`; 이벤트 `StateChanged` |
+| 체크포인트(사유 4종, `CLOSE_FINAL`·`TALLY`는 한 번만) | `commitCheckpoint`, `electionStateAtCheckpoint` |
+| 투표 이벤트 배치 앵커 | `commitAnchor`, `anchorCount`, `anchorAt`; 이벤트 `AnchorCommitted` |
+| finding 기록과 서명 검사(레지스트리의 규칙 엔진 키와 대조) | `relayFindingRecord`(게이트웨이), `submitFindingRecord`(누구나, 클라이언트 없음), `_recordFinding`, `_checkRuleEngineSignature`(EIP-191 `ecrecover`), `_supersede`, `_hasHigherPass`, `findingRecord`; 이벤트 `FindingRecorded` |
+| 개표 결과 기록(최종 체크포인트 = `CLOSE_FINAL`) | `publishTally`(`InvalidFinalCheckpoint`) |
+| 확정 조건 | `finalizeElection`, `_requireFindingsFinal`(`FindingsMissing`, `FindingsUnresolved`), `ResultHashMismatch`, `TallyCheckpointMissing` |
+| 조회 | `electionState`, `electionGovernance` |
+
+### 8.5 체인 노드·초기화·레지스트리 설정
+
+| 기능 | 파일 | 주요 함수·항목 |
+|---|---|---|
+| 검증 노드 3개 생성(계정, 노드 키, genesis, static peer) | `tools/chain_init_job.py` | `genesis`(Clique, 블록 주기 1초), `enode_id`, `main` |
+| 검증 노드 실행(봉인 시작 순서 처리) | `tools/chain_node.sh` | `SEAL_AFTER`, P2P 30303 |
+| 계약 배포·레지스트리 등록 | `tools/registry_setup_job.sh`, `ledger/tools/setup_registry.py` | `CHAIN_ID`·`CONTRACT_ADDRESS`·`PINNED_NODE_URL`를 env에 기록 |
+| 데모 키 생성 | `ledger/tools/gen_keys.py` | `.env`의 `<set>` 줄 채우기 |
+| 서명 보조(keccak, secp256k1) | `ledger/tools/ethsign.py` | `keccak256`, `address` |
+| 체인 측정·거부 시연 | `ledger/tools/measure_chain.py`, `ledger/tools/demo_failures.py`, `ledger/measurements/README.md` | 블록 주기, 노드 중단, reorg 깊이 |
+| 네트워크·원장 결정 문서 | `ledger/NETWORK.md`, `ledger/DECISIONS.md`, `ledger/README.md` | |
+
+### 8.6 규칙 엔진 (`rules/purevoting_rules/`)
+
+| 기능 | 파일 | 주요 함수·항목 |
+|---|---|---|
+| 규칙 실행 진입점, 관측 키 정의 | `rules/purevoting_rules/engine.py` | `evaluate_rule`, `evaluate_all`, `OBSERVED_KEYS`, `MissingEvidence` |
+| R1 중복·상태 | `rules/purevoting_rules/engine.py` | `_r1`(`accepted_duplicate_tokens`, `accepted_duplicate_nullifiers`, `unknown_tokens`, `used_then_revoked`, `refused_duplicates`) |
+| R2 시간 | `rules/purevoting_rules/engine.py` | `_r2`(`events_before_start`, `events_after_end`, `ledger_rejected_window`, `events_after_close_final`) |
+| R3 개수 | `rules/purevoting_rules/engine.py` | `_r3`(`count_relationship_violations`, `checkpoint_voter_event_mismatches`, 개표 수) |
+| R4 관리 행위·명단 연쇄·전원 투표 마감 조건 | `rules/purevoting_rules/admin_audit.py` | `audit_admin`, `_Audit`(`unapproved_changes`, `roster_chain_breaks`, `target_mismatches`, `invalid_signatures`, ALL_VOTED 검사) |
+| R5 무결성(스냅샷 재계산, 행–원장 대조, 암호문 해시, 개표) | `rules/purevoting_rules/integrity_local.py`, `rules/purevoting_rules/tally_elgamal.py`, `rules/purevoting_rules/elgamal.py` | `audit_local`(`tables_mismatched`, `row_ledger_mismatches`, `sealed_hash_mismatches`, `root_mismatches`, `tally_*`); `audit_elgamal`(증명·합계·복호화 조각) |
+| R5 체인 대조(계약 상태, 거버넌스, 앵커 루트·누락) | `rules/purevoting_rules/chain_audit.py` | `audit_chain`, `replay_state`, `gateway_anchor_omissions`(`chain_state_mismatch`, `governance_mismatch`, `anchors_mismatch`, `events_unanchored`) |
+| 고정 노드 직접 읽기(`head - D` 블록, 노드 순서대로) | `rules/purevoting_rules/live_chain.py` | `ChainPins`, `PinnedChain.collect`, `ChainVisibility`, `ChainReadUnavailable` |
+| Core view·게이트웨이 조회 입력 수집 | `rules/purevoting_rules/live_inputs.py` | `LiveInputs`(`/internal/v1/views/*`, `/v1/events`, `/v1/rejections`, `/v1/anchors`, `/v1/events/{id}/proof`) |
+| 상주 워커(폴링, 판정 시점, 재시도, 경보) | `rules/purevoting_rules/live_worker.py`, `rules/purevoting_rules/scheduler.py` | `Worker.poll`, `PollJournal`(`due`, `confirmed_anchor_omissions`), `_alert`(`AUDIT_DELAYED` 등), `main`; `run_decision` |
+| finding 작성·검증 | `rules/purevoting_rules/findings.py`, `rules/purevoting_rules/models.py` | `build_finding`, `validate_submission`, `new_finding_id` |
+| finding 서명(EIP-191) | `rules/purevoting_rules/signing.py` | `EIP191Signer.sign_digest`, `verify_signature` |
+| finding 등록(게이트웨이) 후 본문 저장(Core) | `rules/purevoting_rules/live_publish.py`, `rules/purevoting_rules/storage.py` | `deliver`(`POST /v1/finding-records` → `POST /internal/v1/findings`), `FindingStore`(`pending`, `mark_registered`, `mark_stored`) |
+| 해시 규격 | `rules/purevoting_rules/hashing.py`, `rules/purevoting_rules/vector_check.py` | `canonical`, `finding_record_digest`, `roster_hash`, `snapshot_hash` |
+| 로컬 시뮬레이션 | `rules/run_simulation.py`, `rules/purevoting_rules/publication.py`, `rules/purevoting_rules/fixtures.py`, `rules/purevoting_rules/reporting.py` | `LocalServices`, `LocalPublicationSimulator` |
+
+### 8.7 템플릿 감사 보고서 생성기 (compose `audit-agent`)
+
+| 기능 | 파일 | 주요 함수·항목 |
+|---|---|---|
+| 상주 워커(FAIL/INCONCLUSIVE finding마다 보고서) | `rules/purevoting_rules/audit_agent.py` | `AuditWorker`, `main` |
+| 읽기 전용 근거 조회(조사당 20회 한도, Core·게이트웨이) | `rules/purevoting_rules/audit_evidence.py` | `EvidenceClient`, `EvidenceSession`, `validate_report_live` |
+| 보고서 작성(템플릿, B1 원인 표) | `rules/purevoting_rules/audit_report.py`, `rules/config/b1-cause-map.pr10.json` | `build_report`, `load_mapping`, `select_cause`, `validate_report` |
+| 보고서 저장·중복 생성 방지·배포 식별값 확인 | `rules/purevoting_rules/audit_store.py` | `ReportStore`, `_markdown`, `_atomic_export` |
+| 설명 문서 | `rules/README_AUDIT_REPORTS.md`, `rules/README_WORKER.md`, `rules/README_R4_R5.md`, `rules/README_EVALUATION.md`, `rules/README_SIMULATION.md` | |
+
+### 8.8 규칙 엔진 평가·개발 도구 (`rules/devtools/`)
+
+| 기능 | 파일 |
+|---|---|
+| 판정 결과 수집(GET만) | `rules/devtools/collect_rule_evidence.py` |
+| 라벨 대비 평가 | `rules/devtools/evaluate_rule_runs.py` |
+| 보고서 검증 | `rules/devtools/validate_audit_reports.py`, `rules/devtools/audit_report_smoke.py`, `rules/devtools/audit_smoke_gateway.py` |
+| 로컬 EVM으로 계약 조회 함수 확인 | `rules/devtools/check_chain_evm.py`, `rules/devtools/requirements-evm.txt` |
+| 워커 연기 시험 | `rules/devtools/worker_smoke.py`, `rules/devtools/compose.worker-smoke.yml` |
+
+### 8.9 인터페이스 규격 (`contracts/`)
+
+| 파일 | 정의하는 것 |
+|---|---|
+| `contracts/README.md` | 공통 규칙, 선거 상태 머신, 체크포인트, 감사 규칙 R1–R5와 관측 키 |
+| `contracts/core-api.openapi.yaml` | Core 공개·직원·내부 API(`/v1/*`, `/internal/v1/*`) |
+| `contracts/ledger-gateway.openapi.yaml` | 게이트웨이 API(이벤트, 앵커, 거부, finding 기록, 조회) |
+| `contracts/ledger-events.schema.json` | 원장 이벤트 종류별 형식 |
+| `contracts/finding.schema.json` | finding 제출·저장 형식 |
+| `contracts/audit-report.schema.json` | 감사 보고서 형식 |
+| `contracts/common.schema.json` | 공통 형식(ID, 시각, 원인 코드 등) |
+| `contracts/hashing.md` | 정규화·해시·머클·서명 다이제스트 규격 |
+| `contracts/chain-interface.md` | 계약 함수·이벤트와 원장 이벤트의 대응 |
+| `contracts/ballot-elgamal.md` | ElGamal 표, 증명, 복호화 조각, R5 검증 |
+| `contracts/CHANGELOG.md` | 계약 판 변경 이력(v1.2.6) |
+| `contracts/examples/` | 스키마별 맞는 예·틀린 예 |
+| `tests/vectors/hash-vectors.json`, `tests/vectors/elgamal-vectors.json` | 모든 모듈이 재현해야 하는 공유 벡터 |
+| `tools/validate_contracts.py`, `tools/make_hash_vectors.py`, `tools/make_elgamal_vectors.py` | 규격 검사, 벡터 생성 |
+
+### 8.10 시험과 실험
+
+| 기능 | 파일 | 비고 |
+|---|---|---|
+| 결함 시험 공통 흐름·판정 함수 | `tests/scenarios/T01/setup.py` | `run`, `judge`, `at_checkpoint`, `main`(다른 변형이 재사용) |
+| 결함 주입 도구(DB·API·outbox) | `tests/scenarios/tamper.py` | `duplicate_redeem`(T02), `redeem_before_start`(T04-core), `wait_last_bucket`·`check_last_bucket`(T04-lastbucket), `inject_outside_window`(T04-injected), `roster_put_after_freeze`(T05-api), `roster_insert`(T05-db-add), `row_edit`(T08a–c) |
+| 개표 조작 도구 | `tests/scenarios/tally_tamper.py` | `make_hook`(T15a-results, T15a-aggregate, T15b, T15c, T15d), `_move_vote` |
+| 변형별 실행 스크립트와 정답 라벨 | `tests/scenarios/<id>/setup.py`, `tests/scenarios/<id>/expected.json` | `<id>` = `T01`, `T02`, `T04-core`, `T04-injected`, `T04-lastbucket`, `T05-api`, `T05-db-add`, `T08a`, `T08b`, `T08c`, `T15a-aggregate`, `T15a-results`, `T15b`, `T15c`, `T15d` |
+| 라벨 설명·실행 안내 | `tests/scenarios/README.md`, `tests/scenarios/LABELS_T02_T04.md`, `tests/scenarios/LABELS_T05_T08.md`, `tests/scenarios/LABELS_T15.md`, `tests/scenarios/SETUP_T02_T04.md`, `tests/scenarios/SETUP_T05_T08.md`, `tests/scenarios/SETUP_T15.md`, `tests/scenarios/T01/README.md` | 시험 절차 전체는 `docs/test-plan.md` |
+| 확정 거부(E2) | 실행 스크립트는 저장소에 없음(7.4절) | 같은 거부의 자동 시험: `core/tests/test_flow_db.py`의 `test_tally_and_finalize`(409 `FINDINGS_UNREVIEWED`), 계약 쪽: `ledger/tests/test_finalize_e2e.py` |
+| Core 단위·DB 시험 | `core/tests/test_flow_db.py`, `core/tests/test_elgamal.py`, `core/tests/test_hash_vectors.py`, `core/tests/test_units.py`, `core/tests/test_mailer.py`, `core/tests/test_sql_parses.py`, `core/tests/test_health.py` | |
+| 원장 시험 | `ledger/tests/test_ledger.py`, `ledger/tests/test_gateway_e2e.py`, `ledger/tests/test_findings_e2e.py`, `ledger/tests/test_finalize_e2e.py`, `ledger/tests/test_ethsign.py`, `ledger/tests/check_interface.py`, `ledger/gateway/tests/test_hash_vectors.py` | |
+| 규칙 엔진 시험 | `rules/tests/` (`test_engine.py`, `test_admin_audit.py`, `test_chain_audit.py`, `test_tally_elgamal.py`, `test_live_worker.py`, `test_audit_report.py` 등 시험 파일 21개) | |
+| 웹 시험 | `web/tests/hash-vectors.test.ts`, `web/tests/elgamal-vectors.test.ts`, `web/tests/trustee.test.ts`, `web/tests/finding-text.test.ts` | |
+| CI | `.github/workflows/contracts.yml`, `.github/workflows/core.yml`, `.github/workflows/ledger.yml`, `.github/workflows/rules.yml`, `.github/workflows/web.yml` | |
+
+### 8.11 배포
+
+| 기능 | 파일 | 주요 항목 |
+|---|---|---|
+| 기본 스택 | `docker-compose.yml` | `db`(PostgreSQL 16.4, `track_commit_timestamp=off`), `core`(`BALLOT_SCHEME=ELGAMAL_ED25519_V1`), `web`(nginx, 유일한 입구), `ledger-gateway`(`--profile mock`: 가짜 게이트웨이) |
+| 통합(시연) 스택 | `docker-compose.integration.yml` | `node-commission`, `node-observer`, `node-neutral`, 실제 `ledger-gateway`(`node-neutral`로 전송), `rule-engine`, `audit-agent` |
+| 한 번만 실행하는 작업 | `docker-compose.integration.yml` | `chain-init`(`tools/chain_init_job.py`), `contract-build`(solc 0.8.28), `registry-setup`(`tools/registry_setup_job.sh`), `staff-setup`(`app.scripts.create_staff`, 선관위 admin 1개) |
+| 기관 복호화 키 생성·등록, 세 기관 복호화 묶음 실행(시연 보조) | `tools/trustees.sh` | `keygen`, `decrypt <election>` |
+| 이미지 | `core/Dockerfile`, `web/Dockerfile`, `ledger/gateway/Dockerfile`, `rules/Dockerfile` | |
+| 환경 변수 예시 | `.env.example` | 서비스 키(`CORE_KEY`, `RULE_KEY`, `AGENT_KEY`, `GATEWAY_KEY`, `AUDITOR_KEY`), 서명키, 노드 계정 키, `PINNED_NODE_URL`, 배치·구간 설정 |
+| 실행 안내 | `docs/deployment.ko.md` | |
 
 ---
 
-## 8. 남은 일정과 과제
-
-`docs/schedule.md` 기준 마일스톤은 M2 11-19(데모, 완료), **M3 11-26(필수 범위 완성)**, 전체 종료 11-30입니다. M3 이후에는 새 기능을 넣지 않고 수정과 실험만 합니다.
-
-그 뒤 일정: **12-10 최종 발표.** 그 전에 시연 영상 촬영(정상 선거 확정과 결함 선거의 확정 거부), 팀원별 발표 파트 정리를 합니다.
-
-| 기한 | 할 일 | 상태(12-07) |
-|---|---|---|
-| 11-26 (M3) | T01·T02·T04·T05·T08·T15가 라벨대로 나오는지 통합 실행 | 11-29 시연 설정으로 15개 변형 실행, 모두 라벨과 일치(7.3절) |
-| 곧 | PR #15 병합과 compose 편입, PR #7 rebase (PR #14는 11-27 병합) | PR #15는 11-30 병합·compose 편입 완료, PR #7 rebase 남음 |
-| 11-27–11-30 | 실험 실행: 15개 변형을 시연 설정에서 한 번씩(seed 1), T04-lastbucket·T15 변형은 2회 더(seed 2–3, 결과가 실행 시각에 달려 있어서), 기준선 B1. 결과는 공격별로 막거나 잡은 구성 요소로 정리(D-28 v1.9) | 11-29 seed 1 완료, 15개 모두 일치. 12-01 seed 2–3 완료, 12회 모두 일치(7.3절). B1 원인 비교는 하지 않음 |
-| 12-04 | 외부 비교: Helios에 같은 운영자 조작 10가지 | 완료, 사람 없이 막거나 잡음 Helios 1/10, 우리 10/10(7.6절) |
-| 11-30 | 실행 안내 정리, 6.4절의 오래된 문서 표기 정리 | 아직 안 함(6.4절 표기는 그대로) |
-
-남은 점:
-
-- 결함 시험은 시연 설정으로 실행과 반복(seed 2–3)을 마쳤습니다(7.3절). 평가 설정(900초 구간) 실행, 원인 코드 비교, 판정 지연(27회 중 21회가 900초 초과)의 원인 확인은 남은 과제입니다.
-- Helios 비교(7.6절)에서 Helios가 더 강한 영역(표의 비밀, 투표자 쪽 종단간 검증)은 향후 과제로 둡니다.
-
-### 참고 문서
+## 참고 문서
 
 | 문서 | 내용 |
 |---|---|
