@@ -1,5 +1,7 @@
 # PureVoting 2.0
 
+> **Design proposal (current summary, Korean): [`docs/design-proposal.ko.md`](docs/design-proposal.ko.md)**. Start here; some notes below are older (see section 6.4 of the proposal).
+
 Online one-time-link voting with a multi-party audit ledger and a rule-first AI audit agent.
 Design complete (contracts v1.0 frozen); implementation starts in `core/`, `web/`, `ledger/`, `rules/`. Start with `docs/system-design.md`, then your role design in `docs/roles/`.
 
