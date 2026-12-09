@@ -49,7 +49,7 @@ Findings use a single-writer durable SQLite outbox and a separate poll journal b
 
 ## Limited developer HTTP smoke
 
-`devtools/audit_smoke_gateway.py` and `compose.worker-smoke.yml` are for a separate disposable smoke project. The latter selects `SEALED_BOX_V1` only in that project because a fresh smoke database has no trustee registrations. It does not change the default ElGamal scheme of the team deployment. The fake Gateway provides schema-valid event/anchor/proof reads but does not provide a genuine registry or blockchain.
+`devtools/audit_smoke_gateway.py` and `compose.worker-smoke.yml` are for a separate disposable smoke project. Every election is ElGamal (D-30; the D-08 sealed box was removed on 2026-12-09), so register the three organizations' keys in the fresh smoke database first with `tools/trustees.sh keygen`. The fake Gateway provides schema-valid event/anchor/proof reads but does not provide a genuine registry or blockchain.
 
 `devtools/worker_smoke.py` creates one local election and casts one ballot. Its expected results are R1–R3 PASS and R4/R5 INCONCLUSIVE with `NODE_UNAVAILABLE`. It allows the worker's evidence-wait deadline and prints `official_T01_run: false`. Use the isolated Compose helper already reviewed for that smoke project; this small overlay alone does not replace the current integration stack's real node/bootstrap dependencies. The November 12 evidence remains a historical result, not validation of this new patch.
 

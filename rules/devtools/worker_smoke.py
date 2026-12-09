@@ -1,5 +1,6 @@
 """Create one disposable election on the LOCAL development stack; no formal scenario or ground truth.
-Uses the Core interpreter (httpx and PyNaCl). Does not read databases or persist any credentials.
+Uses the Core interpreter (httpx and PyNaCl). The three organizations' keys must be registered first
+(tools/trustees.sh keygen), since every election is ElGamal (D-30). Does not read databases or persist any credentials.
 """
 import argparse
 import base64
@@ -14,7 +15,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
-from nacl.public import PublicKey, SealedBox
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "core"))   # D-30 ballots: core/app/elgamal.py
 from app import elgamal  # noqa: E402
@@ -63,10 +63,8 @@ def smoke(url):
         credential=base64.urlsafe_b64encode(secrets.token_bytes(16)).decode().rstrip("=")
         req("POST","/v1/credentials:redeem",200,json={"election_id":eid,"token":token,"nullifier_hash":hashlib.sha256(credential.encode()).hexdigest()})
         nullifier=hashlib.sha256(credential.encode()).hexdigest()
-        if info.get("ballot_scheme")=="ELGAMAL_ED25519_V1":   # D-30: candidate index 0 in candidate_id order
-            sealed=elgamal.encrypt_ballot(base64.b64decode(info["public_key"]),eid,nullifier,len(info["candidates"]),sorted(c["candidate_id"] for c in info["candidates"]).index(info["candidates"][0]["candidate_id"]))
-        else:
-            sealed=SealedBox(PublicKey(base64.b64decode(info["public_key"]))).encrypt(json.dumps({"candidate_id":info["candidates"][0]["candidate_id"]}).encode())
+        # D-30: candidate index 0 in candidate_id order
+        sealed=elgamal.encrypt_ballot(base64.b64decode(info["public_key"]),eid,nullifier,len(info["candidates"]),sorted(c["candidate_id"] for c in info["candidates"]).index(info["candidates"][0]["candidate_id"]))
         receipt=req("POST","/v1/ballots",201,json={"election_id":eid,"credential":credential,"sealed_ballot":base64.b64encode(sealed).decode()}).json()["receipt_hash"]
         k=req("GET",prefix,200,headers=h).json()["open_checkpoint"]
         wait(lambda: req("GET","/v1/public/receipts/"+receipt,200).json()["status"]=="ANCHORED","stand-in anchor")

@@ -9,10 +9,6 @@ from __future__ import annotations
 import base64
 from collections import Counter
 from datetime import datetime
-import json
-
-from nacl.exceptions import CryptoError
-from nacl.public import PrivateKey, SealedBox
 
 from .hashing import H, Hc, ballot_set_root, config_hash, result_hash, roster_hash, snapshot_hash, token_set_root
 from .tally_elgamal import audit_elgamal
@@ -46,28 +42,6 @@ def _time(value):
     return parsed
 
 
-def _valid_plaintext(plaintext, candidates):
-    """D-30 legacy ballots: parse UTF-8 JSON, reject duplicate or extra keys."""
-    def pairs(items):
-        obj = dict(items)
-        if len(obj) != len(items):
-            raise ValueError("duplicate JSON key")
-        return obj
-
-    def constant(_):
-        raise ValueError("non-JSON number")
-
-    try:
-        obj = json.loads(plaintext.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
-        if isinstance(obj, dict) and set(obj) == {"candidate_id"}:
-            choice = obj["candidate_id"]
-            if isinstance(choice, str) and choice in candidates:
-                return choice
-    except (UnicodeError, ValueError, RecursionError):
-        pass
-    return None
-
-
 def _result_mismatches(expected, reported):
     counts = Counter(r["candidate_id"] for r in reported)
     values = {r["candidate_id"]: r["votes"] for r in reported}
@@ -75,58 +49,14 @@ def _result_mismatches(expected, reported):
         r["candidate_id"] not in expected or counts[r["candidate_id"]] > 1 for r in reported)
 
 
-def _sealed_tally(config, eid, created, events, rows, tally, out, refs):
-    """Verify the retained SEALED_BOX_V1 scheme without logging the disclosed key."""
-    raw_public = None
+def _key_matches_creation(config, created, out):
+    """The election key against ELECTION_CREATED, for an election whose ballots cannot be verified (not D-30)."""
     try:
         raw_public = _raw(config["public_key"])
         if len(raw_public) != 32 or H(raw_public) != created["payload"]["public_key_hash"]:
             out["key_mismatch"] += 1
     except (ValueError, TypeError):
         out["key_mismatch"] += 1
-    if tally is None:
-        return None
-    if config["private_key"] is None:
-        return "KEY_NOT_REVEALED"
-    try:
-        key = PrivateKey(_raw(config["private_key"]))
-        if bytes(key.public_key) != raw_public:
-            out["key_mismatch"] += 1
-    except (ValueError, TypeError):
-        out["key_mismatch"] += 1
-    if out["key_mismatch"]:
-        return None
-    box = SealedBox(key)
-    candidates = {c["candidate_id"] for c in config["candidates"]}
-    votes = dict.fromkeys(candidates, 0)
-    by_id = {}
-    for row in rows:
-        by_id.setdefault(row["event_id"], []).append(row)
-    invalid = []
-    for event in events:
-        if event["type"] != "BALLOT_RECEIVED" or event["checkpoint"] > tally["final_checkpoint"]:
-            continue
-        p = event["payload"]
-        matches = by_id.get(event["event_id"], [])
-        choice = None
-        if len(matches) == 1:
-            row = matches[0]
-            if (row["row_key"], row["ballot_hash"], row["receipt_hash"]) == (
-                    p["nullifier_hash"], p["ballot_hash"], p["receipt_hash"]):
-                try:
-                    sealed = _raw(row["sealed_ballot"])
-                    if H(sealed) == p["ballot_hash"]:
-                        choice = _valid_plaintext(box.decrypt(sealed), candidates)
-                except (ValueError, TypeError, CryptoError):
-                    pass
-        if choice is None:
-            invalid.append(p["ballot_hash"])
-        else:
-            votes[choice] += 1
-    expected, published = Counter(invalid), Counter(tally["invalid_ballot_hashes"])
-    out["tally_invalid_set_mismatches"] = sum((expected - published).values()) + sum((published - expected).values())
-    out["tally_result_mismatches"] = _result_mismatches(votes, tally["results"])
-    return None
 
 
 def audit_local(s, events, rejections, out, refs):
@@ -264,18 +194,17 @@ def audit_local(s, events, rejections, out, refs):
         all_results = [{"candidate_id": c["candidate_id"], "votes": published.get(c["candidate_id"], 0)} for c in config["candidates"]]
         out["tally_result_hash_mismatches"] = int(result_hash({**tally, "election_id": s["election_id"],
                                                              "results": all_results}) != tally["result_hash"])
-    scheme = config.get("ballot_scheme", "SEALED_BOX_V1")
-    if scheme == "ELGAMAL_ED25519_V1":
+    # D-30 is the only ballot scheme (the D-08 sealed box was removed on 2026-12-09). Another or a missing scheme still
+    # gets the key check, but its tally can never be verified, so it is never a PASS.
+    if config.get("ballot_scheme") == "ELGAMAL_ED25519_V1":
         extra, why, evidence, explanation = audit_elgamal(config, s["election_id"], events, views["ballot_receipts"], k, is_tally)
         out.update(extra)
         refs.extend(evidence)
         if why:
             reason, detail = why, explanation
-    elif scheme == "SEALED_BOX_V1":
-        why = _sealed_tally(config, s["election_id"], created, events, views["ballot_receipts"], tally, out, refs)
-        if why:
-            reason, detail = why, "The sealed-box private key is not revealed at the TALLY checkpoint."
     else:
-        reason, detail = "OTHER", "The ballot scheme is unsupported; verification cannot be completed."
+        _key_matches_creation(config, created, out)
+        if tally is not None:
+            reason, detail = "OTHER", "Only ELGAMAL_ED25519_V1 ballots can be verified; the tally of this election cannot be."
     failed = any(out.get(key) for key in (*LOCAL_KEYS, *TALLY_KEYS))
     return failed, reason, detail

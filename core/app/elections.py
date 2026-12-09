@@ -4,7 +4,6 @@ import hashlib
 import io
 import time
 
-import nacl.public
 import nacl.secret
 import nacl.utils
 from sqlalchemy import text
@@ -66,17 +65,12 @@ def create(conn, staff, body: dict, now: int) -> str:
     if staff.org_id != operator:
         raise Problem(403, "FORBIDDEN", "only staff of the operator organization can create elections")
 
-    scheme, private, trustees = settings.ballot_scheme, None, None
-    if scheme == "ELGAMAL_ED25519_V1":
-        trustees = trustee_records(conn, org_ids)
-        if len(body["candidates"]) > elgamal.MAX_CANDIDATES:
-            raise Problem(422, "VALIDATION_ERROR", f"at most {elgamal.MAX_CANDIDATES} candidates (ElGamal ballot size)")
-        public = elgamal.joint_key(trustees)
-    elif scheme == "SEALED_BOX_V1":
-        key = nacl.public.PrivateKey.generate()
-        public, private = bytes(key.public_key), bytes(key)
-    else:
-        raise Problem(500, "INTERNAL_ERROR", "BALLOT_SCHEME is not a known scheme")
+    # D-30: the only scheme; no whole private key exists anywhere
+    scheme = "ELGAMAL_ED25519_V1"
+    trustees = trustee_records(conn, org_ids)
+    if len(body["candidates"]) > elgamal.MAX_CANDIDATES:
+        raise Problem(422, "VALIDATION_ERROR", f"at most {elgamal.MAX_CANDIDATES} candidates (ElGamal ballot size)")
+    public = elgamal.joint_key(trustees)
     candidates = sorted(({"candidate_id": ulid("cand"), "name": c["name"]} for c in body["candidates"]),
                         key=lambda c: c["candidate_id"])
     e = {
@@ -91,13 +85,12 @@ def create(conn, staff, body: dict, now: int) -> str:
     conn.execute(text(
         "INSERT INTO credential.elections (election_id, title, candidates, config_window_start, config_window_end, "
         "time_bucket_seconds, checkpoint_interval_seconds, organizations, approval_threshold, proposal_ttl_hours, "
-        "operator_org, ballot_scheme, public_key, private_key, trustee_keys, public_key_hash, config_hash, created_at) "
+        "operator_org, ballot_scheme, public_key, trustee_keys, public_key_hash, config_hash, created_at) "
         "VALUES (:id, :title, CAST(:cand AS jsonb), :ws, :we, :b, :ci, CAST(:orgs AS jsonb), :thr, :ttl, :op, "
-        ":scheme, :pub, :priv, CAST(:trustees AS jsonb), :pkh, :ch, :now)"),
+        ":scheme, :pub, CAST(:trustees AS jsonb), :pkh, :ch, :now)"),
         {"id": e["election_id"], "title": e["title"], "cand": jsonb(candidates), "ws": to_dt(start), "we": to_dt(end),
          "b": b, "ci": interval, "orgs": jsonb(e["organizations"]), "thr": threshold, "ttl": e["proposal_ttl_hours"],
-         "op": operator, "scheme": scheme, "pub": public, "priv": private,
-         "trustees": None if trustees is None else jsonb(trustees), "pkh": e["public_key_hash"],
+         "op": operator, "scheme": scheme, "pub": public, "trustees": jsonb(trustees), "pkh": e["public_key_hash"],
          "ch": e["config_hash"], "now": to_dt(now)})
     conn.execute(text("INSERT INTO credential.seq_counters (election_id) VALUES (:e)"), {"e": e["election_id"]})
     set_status(conn, e, "DRAFT", 0)

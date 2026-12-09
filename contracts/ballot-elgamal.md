@@ -1,4 +1,4 @@
-# ElGamal ballots (D-30, contracts v1.2.0; R5 checks v1.2.2; web trustee v1.2.6)
+# ElGamal ballots (D-30, contracts v1.2.0; R5 checks v1.2.2; web trustee v1.2.6; the only scheme from v1.3.0)
 
 Scheme `ELGAMAL_ED25519_V1`. No party holds a key that opens a single ballot: each organization of the election keeps
 its own secret, the election key is the sum of their public keys, and only the per-candidate sums are decrypted, with
@@ -7,7 +7,9 @@ Implementations: `core/app/elgamal.py` (Core, trustee tool) and `web/src/crypto/
 from v1.2.6, the organizations' web trustee `web/src/crypto/trusteeCheck.ts`); both must
 reproduce `tests/vectors/elgamal-vectors.json` (`tools/make_elgamal_vectors.py`). **Not audited cryptography.**
 
-Elections created before D-30, or with `BALLOT_SCHEME=SEALED_BOX_V1`, keep the libsodium sealed box of D-08.
+From v1.3.0 (2026-12-09) this is the only ballot scheme: the libsodium sealed box of D-08 (`SEALED_BOX_V1`) and the
+`BALLOT_SCHEME` setting were removed from Core, the web and the Rule Engine. That code is kept only at the git tag
+`sealedbox-baseline`.
 
 ## 1. Group and encodings
 
@@ -94,9 +96,8 @@ z_1·G − c_1·A_j, z_1·Y − c_1·(B_j − G))`, and `c == Hs("sum", ctx…, 
 
 ## 6. R5 checks for ElGamal elections (Rule Engine, contracts v1.2.2)
 
-For an election with `ballot_scheme = ELGAMAL_ED25519_V1` these checks replace two checks of the sealed box in the R5
-row of `contracts/README.md`: the re-decryption with the revealed private key, and the check of that key against
-`public_key_hash`. The other R5 checks stay as they are, including `ballot_set_root` and `result_hash`. R5 uses only
+These are the R5 checks of the ballots, the key and the tally in the R5 row of `contracts/README.md` (until v1.3.0
+they replaced the sealed box's re-decryption with a revealed private key). The other R5 checks stay as they are, including `ballot_set_root` and `result_hash`. R5 uses only
 inputs it already reads, with no key and no new Core call.
 
 **Inputs at checkpoint k**

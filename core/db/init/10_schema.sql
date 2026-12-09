@@ -29,13 +29,10 @@ CREATE TABLE credential.elections (
     approval_threshold          smallint NOT NULL CHECK (approval_threshold >= 2),
     proposal_ttl_hours          integer NOT NULL CHECK (proposal_ttl_hours BETWEEN 1 AND 168),
     operator_org                text NOT NULL,               -- from the on-chain registry, never from the login
-    ballot_scheme               text NOT NULL DEFAULT 'SEALED_BOX_V1'
-                                    CHECK (ballot_scheme IN ('SEALED_BOX_V1', 'ELGAMAL_ED25519_V1')),   -- D-30
-    public_key                  bytea NOT NULL CHECK (octet_length(public_key) = 32),   -- X25519 (D-08) or the ElGamal joint key (D-30)
-    private_key                 bytea CHECK (octet_length(private_key) = 32),  -- SEALED_BOX_V1 only, revealed from TALLY (D-23)
-    trustee_keys                jsonb,                       -- ELGAMAL_ED25519_V1: [{org_id, public_key, proof}] by org_id
-    CONSTRAINT elections_scheme_keys CHECK ((ballot_scheme = 'SEALED_BOX_V1') = (private_key IS NOT NULL)
-                                            AND (ballot_scheme = 'ELGAMAL_ED25519_V1') = (trustee_keys IS NOT NULL)),
+    -- D-30: the only scheme (the D-08 sealed box and its private_key column were removed on 2026-12-09)
+    ballot_scheme               text NOT NULL DEFAULT 'ELGAMAL_ED25519_V1' CHECK (ballot_scheme = 'ELGAMAL_ED25519_V1'),
+    public_key                  bytea NOT NULL CHECK (octet_length(public_key) = 32),   -- the ElGamal joint key (D-30)
+    trustee_keys                jsonb NOT NULL,              -- [{org_id, public_key, proof}] by org_id
     public_key_hash             char(64) NOT NULL,
     config_hash                 char(64) NOT NULL,
     creation_check              text NOT NULL DEFAULT 'PENDING' CHECK (creation_check IN ('PENDING', 'PASSED', 'MISMATCH')),

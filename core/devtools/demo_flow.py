@@ -10,14 +10,12 @@ names it in the banner. It creates a throwaway
 admin account with a random password; no secrets are printed.
 """
 import base64
-import json
 import secrets
 import sys
 import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
-import nacl.public
 from sqlalchemy import text
 
 from app import elgamal, hashing
@@ -180,11 +178,7 @@ def main() -> None:
         nullifier = hashing.H(credential)
         expect(c.post("/v1/credentials:redeem",
                       json={"election_id": eid, "token": tokens[i], "nullifier_hash": nullifier}), 200)
-        if pub.get("ballot_scheme") == "ELGAMAL_ED25519_V1":       # D-30, as the voter web
-            sealed = elgamal.encrypt_ballot(pk, eid, nullifier, len(ids), ids.index(cand["candidate_id"]))
-        else:
-            sealed = nacl.public.SealedBox(nacl.public.PublicKey(pk)).encrypt(
-                json.dumps({"candidate_id": cand["candidate_id"]}).encode())
+        sealed = elgamal.encrypt_ballot(pk, eid, nullifier, len(ids), ids.index(cand["candidate_id"]))  # D-30, as the voter web
         rec = expect(c.post("/v1/ballots", json={"election_id": eid, "credential": credential,
                                                  "sealed_ballot": base64.b64encode(sealed).decode()}), 201).json()
         receipts.append(rec["receipt_hash"])

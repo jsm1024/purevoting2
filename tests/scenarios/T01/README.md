@@ -28,8 +28,8 @@ COMPOSE="docker compose -f docker-compose.yml -f docker-compose.integration.yml"
 ```
 
 The last line (D-30, once per database) makes and registers the three organizations' ElGamal keys; without it
-election creation answers 422 TRUSTEES_NOT_REGISTERED (or set `BALLOT_SCHEME=SEALED_BOX_V1` for the D-08 sealed box).
-`setup.py` encrypts each ballot with the election's scheme, as the voter web does. T01 does not tally.
+election creation answers 422 TRUSTEES_NOT_REGISTERED (the D-08 sealed box was removed on 2026-12-09).
+`setup.py` encrypts each ballot as ElGamal, as the voter web does. T01 does not tally.
 
 Back up `.env` first (it holds the org keys registered on chain, and the bootstrap rewrites it in place). A new chain
 later: `docker compose ... down -v` removes every volume of the project (nodes, database, Gateway and Rule Engine

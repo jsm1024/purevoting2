@@ -16,8 +16,8 @@ npm run build                      # type check + bundle; builds default to the 
 - `/` entry page, `/vote/<election_id>#t=<token>` voter flow, `/receipt` receipt check, `/admin` admin web.
 - `src/api/index.ts` picks `mock.ts` (in-memory stand-in) or `real.ts` (Core client); both export the same functions,
   named after the operationIds of `contracts/core-api.openapi.yaml`, so the screens never change.
-- Real mode: the browser makes the credential, seals `{"candidate_id": …}` with the election public key (libsodium
-  sealed box, `src/crypto/seal.ts`, loaded only when voting), stores the sealed bytes before sending, and checks Core's
+- Real mode: the browser makes the credential, encrypts the choice with the election key as an ElGamal ballot with
+  proofs (D-30, `src/crypto/seal.ts` and `elgamal.ts`, loaded only when voting), stores the sealed bytes before sending, and checks Core's
   receipt against its own `receipt_hash` (`src/crypto/hashing.ts`, RFC 8785 + SHA-256). A 429 from the public entry is
   retried (it never reached Core, D-29). Staff log in with Core JWTs (session storage).
 - Tally and finalize call Core (`runTally`, `finalizeElection`); finalize is permissive, so the election shows

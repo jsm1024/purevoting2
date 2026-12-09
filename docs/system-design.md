@@ -31,7 +31,7 @@
 | Duration | 2 months (8 weeks) |
 | Voting method | Single choice (one person, one vote, one candidate) |
 | What we claim | ① An administrator change (roster, window, …) made without multi-organization signed approval is detected. ② Later changes to rows of an already committed checkpoint and tally manipulation are detected as FAIL by the Rule Engine (outbox omissions: only if T09 is run). ③ Views, ledger and logs contain no join key between voter and ballot; time linkage is limited to the bucket / checkpoint, with ≥ 10 expected voters per bucket (D-10) — fewer actual voters per bucket, or a reissued / added voter, can still be linked (threat model S1, S7). |
-| What we do not claim | Ballot secrecy against the election commission (it operates the DB and holds the private key). Coercion resistance (not receipt-free). Detection of a Core insider casting ballots for abstainers. Prevention of delivery delays by the Gateway (delays are only detected). Prevention of proxy voting. End-to-end verifiability. Independent multi-organization operation (one person runs all orgs in the demo, D-21). "The smart contract rejects each late ballot" (D-22). Any optional feature (direct submissions, AI) that was not run. Full list: threat model "Claims we must NOT make in the MVP". |
+| What we do not claim | Ballot secrecy against the election commission (it operates the DB; since D-30 it no longer holds a whole private key, but it can still link token and credential, threat model S2/S3). Coercion resistance (not receipt-free). Detection of a Core insider casting ballots for abstainers. Prevention of delivery delays by the Gateway (delays are only detected). Prevention of proxy voting. End-to-end verifiability. Independent multi-organization operation (one person runs all orgs in the demo, D-21). "The smart contract rejects each late ballot" (D-22). Any optional feature (direct submissions, AI) that was not run. Full list: threat model "Claims we must NOT make in the MVP". |
 | Designed but not implemented | Threshold decryption, blind signatures and other advanced cryptography |
 
 ---
@@ -162,11 +162,12 @@ Out of scope in this version (D-31): not implemented. (also the void in 3.1)
 | R2 time | Accepted events outside the effective voting window |
 | R3 counts | Relations between roster, token, credential and ballot counts; view vs ledger counts; tally counts |
 | R4 admin actions | Unapproved changes, forged signatures, duplicate executions, executed result ≠ approved target |
-| R5 integrity | Recomputing snapshots of past checkpoints, row-level match with the ledger, anchor roots, re-decryption with the revealed key, contract state comparison |
+| R5 integrity | Recomputing snapshots of past checkpoints, row-level match with the ledger, anchor roots, ElGamal proofs, shares and sums (D-30), contract state comparison |
 
 ### 3.7 Tally and finalization
 1. After closing and once the outbox is empty, the tally runs. Only ballots accepted on the ledger are counted.
-2. The commission reveals the private key. The Rule Engine (R5) re-decrypts and checks the result.
+2. Each organization checks the ballots and sends its decryption share of the sums (D-30). The Rule Engine (R5) re-verifies
+   the proofs, shares and result.
 3. The contract itself checks the finalization conditions:
    - R1–R5 findings at the TALLY checkpoint are all recorded;
    - no unresolved FAIL / INCONCLUSIVE remains;

@@ -28,7 +28,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-import nacl.public
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "core"))   # D-30 ballots: core/app/elgamal.py
 from app import elgamal  # noqa: E402
@@ -210,12 +209,9 @@ def run(a, rec: dict, hooks: dict | None = None) -> None:
     log(f"OPEN {rec['timings']['open_after_window_start_s']} s after window_start")
 
     def seal(cand: str, credential: str) -> bytes:
-        """As the voter web: ElGamal ballot (D-30) or sealed box (SEALED_BOX_V1), by the election's scheme."""
-        pk = base64.b64decode(pub["public_key"])
-        if pub.get("ballot_scheme") == "ELGAMAL_ED25519_V1":
-            ids = sorted(x["candidate_id"] for x in pub["candidates"])
-            return elgamal.encrypt_ballot(pk, eid, H(credential), len(ids), ids.index(cand))
-        return nacl.public.SealedBox(nacl.public.PublicKey(pk)).encrypt(json.dumps({"candidate_id": cand}).encode())
+        """As the voter web: the ElGamal ballot (D-30, the only scheme)."""
+        ids = sorted(x["candidate_id"] for x in pub["candidates"])
+        return elgamal.encrypt_ballot(base64.b64decode(pub["public_key"]), eid, H(credential), len(ids), ids.index(cand))
 
     receipts, voted = [], []
     for n, i in enumerate(rng.sample(range(voters), votes)):   # voter order and choice vary by seed (test-plan protocol)

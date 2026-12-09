@@ -151,7 +151,7 @@ export async function submitBallot(election_id: string, credential: string, cand
   await wait(700);
   const nullifier_hash = await sha256Hex(credential);
   if (!nullifiers.has(nullifier_hash)) throw new ApiError("CREDENTIAL_UNKNOWN", "등록되지 않은 자격 증명입니다");
-  // sealed box with the election public key comes in stage 4 (libsodium); the mock only hashes the choice
+  // the real API seals an ElGamal ballot (crypto/seal.ts, D-30); the mock only hashes the choice
   const ballot_hash = await sha256Hex(`${candidate_id}:${hex(16)}`);
   const receipt_hash = await sha256Hex(JSON.stringify({ ballot_hash, election_id, nullifier_hash }));
   const receipt: BallotReceipt = { receipt_hash, status: "RECEIVED" };

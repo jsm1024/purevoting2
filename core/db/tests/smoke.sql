@@ -14,9 +14,9 @@ DECLARE
 BEGIN
     INSERT INTO credential.elections (election_id, title, candidates, config_window_start, config_window_end,
         time_bucket_seconds, checkpoint_interval_seconds, organizations, approval_threshold, proposal_ttl_hours,
-        operator_org, public_key, private_key, public_key_hash, config_hash)
+        operator_org, public_key, trustee_keys, public_key_hash, config_hash)
     VALUES (e, 'smoke', '[]', '2026-11-03T09:00:00Z', '2026-11-03T10:00:00Z', 60, 60, '[]', 2, 24,
-        'org_commission', decode(repeat('00', 32), 'hex'), decode(repeat('11', 32), 'hex'), repeat('d', 64),
+        'org_commission', decode(repeat('00', 32), 'hex'), '[]', repeat('d', 64),
         repeat('c', 64));
 
     -- redeem path: register a credential through the SECURITY DEFINER function

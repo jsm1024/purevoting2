@@ -232,17 +232,3 @@ def test_receipt_anchor_unreadable_stays_received():
     finally:
         set_gateway(None)
 
-
-def test_tally_plaintext_is_compared_after_parsing():
-    from app.tally import valid_choice
-    ids = {"cand_A", "cand_B"}
-    assert valid_choice(b'{"candidate_id":"cand_A"}', ids) == "cand_A"          # browser (JSON.stringify)
-    assert valid_choice(b'{"candidate_id": "cand_B"}', ids) == "cand_B"         # Python json.dumps default
-    assert valid_choice(b' {\n "candidate_id" : "cand_A" } ', ids) == "cand_A"
-    assert valid_choice(b'{"candidate_id":"cand_X"}', ids) is None              # not a candidate
-    assert valid_choice(b'{"candidate_id":"cand_A","x":1}', ids) is None        # extra key
-    assert valid_choice(b'{"candidate_id":"cand_A","candidate_id":"cand_B"}', ids) is None   # duplicated key
-    assert valid_choice(b'{"candidate_id":1}', ids) is None
-    assert valid_choice(b'["cand_A"]', ids) is None
-    assert valid_choice(b'\xff\xfe', ids) is None
-    assert valid_choice(b'{"candidate_id":"cand_A"', ids) is None

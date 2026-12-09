@@ -351,7 +351,8 @@ class RuleEngineTests(unittest.TestCase):
         self.assertEqual(evaluate_rule("R5", snapshot).observed["tally_result_hash_mismatches"], 1)
         tally["payload"]["result_hash"] = result_hash({**tally["payload"], "election_id": snapshot["election_id"]})
         _rehash(tally)
-        self.assertEqual(evaluate_rule("R5", snapshot).inconclusive_reason, "KEY_NOT_REVEALED")
+        # the synthetic fixture has no ElGamal ballots, so its tally cannot be verified: never a PASS
+        self.assertEqual(evaluate_rule("R5", snapshot).inconclusive_reason, "OTHER")
         tally["payload"]["excluded_ballots"] = 1
         self.assertEqual(evaluate_rule("R3", snapshot).result, "FAIL")
         tally["payload"]["excluded_ballots"] = 0

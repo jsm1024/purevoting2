@@ -159,7 +159,7 @@ paths:
                   type: string
                   contentEncoding: base64
                   maxLength: 4096
-                  description: 'SEALED_BOX_V1: libsodium sealed box of {"candidate_id": "..."} with the election public key (D-08). ELGAMAL_ED25519_V1: the ballot of contracts/ballot-elgamal.md, bound to H(credential) (D-30)'
+                  description: 'ELGAMAL_ED25519_V1: the ballot of contracts/ballot-elgamal.md, bound to H(credential) (D-30, the only scheme from v1.3.0; the D-08 sealed box was removed)'
       responses:
         '201':
           description: Accepted
@@ -236,7 +236,7 @@ paths:
               schema: { $ref: '#/components/schemas/TallyInput' }
         '404': { $ref: '#/components/responses/Problem' }
         '409':
-          description: INVALID_STATE_TRANSITION (not closed, or a sealed-box election) or OUTBOX_NOT_DRAINED
+          description: INVALID_STATE_TRANSITION (not closed, or an election of the removed sealed-box scheme) or OUTBOX_NOT_DRAINED
           content:
             application/problem+json:
               schema: { $ref: './common.schema.json#/$defs/Problem' }
@@ -273,7 +273,7 @@ paths:
                   missing_shares: { type: array, items: { $ref: './common.schema.json#/$defs/OrgId' } }
         '404': { $ref: '#/components/responses/Problem' }
         '409':
-          description: INVALID_STATE_TRANSITION (not CLOSED, no valid ballot, or a sealed-box election) or OUTBOX_NOT_DRAINED
+          description: INVALID_STATE_TRANSITION (not CLOSED, no valid ballot, or an election of the removed sealed-box scheme) or OUTBOX_NOT_DRAINED
           content:
             application/problem+json:
               schema: { $ref: './common.schema.json#/$defs/Problem' }
@@ -583,17 +583,11 @@ paths:
         Counting: one ballot per ACCEPTED BALLOT_RECEIVED event with checkpoint <= final checkpoint (identified by its
         nullifier_hash / event_id, so two ballots with equal ballot_hash both count); excluded_ballots counts REJECTED
         BALLOT_RECEIVED events; for each, the ballot_receipts row must match that event
-        (nullifier_hash, ballot_hash, receipt_hash), otherwise the ballot is invalid and an alert is raised. Before decrypting, Core recomputes
-        H(sealed_ballot) and compares it with ballot_hash; a mismatch or undecryptable ballot is counted in
-        invalid_ballots and raises an alert. A decrypted plaintext is valid only if it parses as UTF-8 JSON into an object with exactly one key
-        "candidate_id" whose value is a string equal to one of the election's candidate_ids (compared after parsing, so
-        whitespace and key order do not matter); anything else is invalid. Ballots whose event the Gateway REJECTED are counted in excluded_ballots
-        and listed for human review. Core commits the TALLY checkpoint only after TALLY_PUBLISHED is ACCEPTED; from that
-        checkpoint on, the election private key is revealed to the Rule Engine (election_config view, ruleKey only — never
-        to agentKey) and to staff, so that the Rule Engine and auditors can re-decrypt every ballot and recompute the result
-        (R5). It is not published to the general public. Ballots are anonymous, so revealing the key after tally exposes no voter choice
-        unless S1/S2 links exist (threat-model).
-        ELGAMAL_ED25519_V1 (D-30) instead: there is no private key. A ballot is invalid when its row or hash does not
+        (nullifier_hash, ballot_hash, receipt_hash), otherwise the ballot is invalid and an alert is raised. Core recomputes
+        H(sealed_ballot) and compares it with ballot_hash. Ballots whose event the Gateway REJECTED are counted in excluded_ballots
+        and listed for human review. Core commits the TALLY checkpoint only after TALLY_PUBLISHED is ACCEPTED.
+        ELGAMAL_ED25519_V1 (D-30, the only scheme from v1.3.0; the D-08 sealed box and its private key revealed at TALLY
+        were removed): there is no private key. A ballot is invalid when its row or hash does not
         match or its proofs do not verify (ballot-elgamal.md); the valid ballots' ciphertexts are added per candidate
         and only those sums are decrypted, with one verified decryption share per organization of the election
         (submitDecryptionShare). Until every share is in: 409 AWAITING_DECRYPTION_SHARES (detail lists the missing
@@ -1165,7 +1159,7 @@ paths:
       tags: [audit]
       operationId: readViewStaff
       summary: Same views as /internal/v1/views for staff of every participating organization and invited auditors, so they can re-run the rules
-      description: Identical rows and snapshot_hash as the internal view. election_config.private_key is revealed to staff and auditors from the TALLY checkpoint on.
+      description: Identical rows and snapshot_hash as the internal view. election_config.decryption_shares are shown to staff and auditors from the TALLY checkpoint on (private_key is always null, v1.3.0).
       security: [{ bearer: [admin, approver, auditor] }]
       parameters:
         - { $ref: '#/components/parameters/ElectionIdPath' }
@@ -1590,8 +1584,8 @@ components:
         candidates:
           type: array
           items: { $ref: '#/components/schemas/Candidate' }
-        ballot_scheme: { type: string, enum: [SEALED_BOX_V1, ELGAMAL_ED25519_V1], description: 'D-30: how the browser seals the ballot (absent from earlier Cores = SEALED_BOX_V1)' }
-        public_key: { type: string, contentEncoding: base64, description: 'SEALED_BOX_V1: X25519 public key for sealed boxes; ELGAMAL_ED25519_V1: the joint ElGamal key (Ed25519 point, ballot-elgamal.md)' }
+        ballot_scheme: { type: string, enum: [ELGAMAL_ED25519_V1], description: 'D-30: how the browser seals the ballot (the only scheme from v1.3.0; the D-08 SEALED_BOX_V1 was removed)' }
+        public_key: { type: string, contentEncoding: base64, description: 'the joint ElGamal key (Ed25519 point, ballot-elgamal.md)' }
 
     TrusteeKey:
       type: object
@@ -1987,7 +1981,7 @@ components:
         total_rows: { type: integer, minimum: 0 }
         snapshot_hash:
           anyOf: [ { $ref: './common.schema.json#/$defs/Sha256Hex' }, { type: 'null' } ]
-          description: Defined for the six snapshot tables (common SnapshotTable); null for election_config, which is not snapshotted (it is verified through config_hash, and its private_key depends on the caller)
+          description: Defined for the six snapshot tables (common SnapshotTable); null for election_config, which is not snapshotted (it is verified through config_hash)
         rows:
           type: array
           items: { $ref: '#/components/schemas/ViewRow' }
@@ -2007,7 +2001,7 @@ components:
       type: object
       additionalProperties: false
       required: [view, row_key, status, title, candidates, config_window_start, config_window_end, window_start, window_end, time_bucket_seconds, checkpoint_interval_seconds, config_hash, public_key, organizations, approval_threshold, proposal_ttl_hours, operator_org, private_key]
-      description: Everything needed to recompute config_hash (from config_window_* — the values at creation) and public_key_hash (R5). private_key is non-null iff k >= the TALLY checkpoint, and only in responses to ruleKey or staff (agentKey always gets null).
+      description: Everything needed to recompute config_hash (from config_window_* — the values at creation) and public_key_hash (R5). private_key is always null from v1.3.0, since the sealed box whose key it revealed was removed (kept so earlier readers parse the row).
       properties:
         view: { const: election_config }
         row_key: { const: config }
@@ -2016,10 +2010,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Candidate' }
         public_key: { type: string, contentEncoding: base64 }
-        private_key: { anyOf: [ { type: string, contentEncoding: base64 }, { type: 'null' } ], description: 'SEALED_BOX_V1 only; always null for ELGAMAL_ED25519_V1 (D-30), which has no whole private key' }
-        ballot_scheme: { type: string, enum: [SEALED_BOX_V1, ELGAMAL_ED25519_V1], description: 'D-30 (v1.2.0). Absent from rows of earlier Cores = SEALED_BOX_V1' }
+        private_key: { type: 'null', description: 'always null (v1.3.0): ELGAMAL_ED25519_V1 (D-30) has no whole private key; the D-08 sealed box that revealed one was removed' }
+        ballot_scheme: { type: string, enum: [ELGAMAL_ED25519_V1], description: 'D-30 (v1.2.0); the only scheme from v1.3.0' }
         trustee_keys:
-          description: 'D-30: ELGAMAL_ED25519_V1 only, the organizations'' key records ({org_id, public_key, proof}, ballot-elgamal.md) whose sum is public_key; null for SEALED_BOX_V1'
+          description: 'D-30: the organizations'' key records ({org_id, public_key, proof}, ballot-elgamal.md) whose sum is public_key; null only in rows of the removed sealed-box scheme'
           anyOf: [ { type: array, items: { $ref: '#/components/schemas/TrusteeKey' } }, { type: 'null' } ]
         decryption_shares:
           description: 'D-30: ELGAMAL_ED25519_V1 only, non-null iff k >= the TALLY checkpoint: the verified shares the tally used, by org_id (empty when no ballot was valid)'

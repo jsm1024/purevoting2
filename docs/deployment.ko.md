@@ -126,7 +126,6 @@ export COMPOSE="docker compose -f docker-compose.yml -f docker-compose.integrati
 |---|---|---|
 | `CONFIRMATION_DEPTH` | 2 | 확정 깊이 D(D-27). Core·게이트웨이·규칙 엔진이 같은 값을 써야 함 |
 | `CREATION_CHECK_MODE` | `node` | 선거 생성 인자를 고정 노드에서 직접 대조. `stub`은 개발 전용 |
-| `BALLOT_SCHEME` | `ELGAMAL_ED25519_V1` | 새 선거의 표 방식(D-30). `SEALED_BOX_V1`은 이전 방식으로 되돌릴 때만 |
 | `ALL_VOTED_CLOSE` | 통합 `false`, mock `true` | 전원 투표 시 조기 마감 허용(결정 v1.5). 통합 스택에서는 이 버전으로 배포한 계약일 때만 `true` |
 | `ANCHOR_BATCH_SECONDS`, `ANCHOR_BATCH_MAX_EVENTS` | 60, 50 | 게이트웨이 배치 크기(D-04, 고정값) |
 | `RULE_POLL_SECONDS` | 60 | 규칙 엔진 폴링 주기 |

@@ -26,9 +26,9 @@ the combined public key and its creation commitment, ballot proofs and the inval
 ballot multiset, every organization's decryption share, and candidate counts.
 Zero scalars and identity aggregates are handled explicitly. Zero valid ballots
 require no shares and produce zero votes; unexpected shares are violations.
-The retained `SEALED_BOX_V1` path verifies the disclosed key and decrypts ballots,
-parsing UTF-8 JSON with exactly one valid `candidate_id` key; duplicate or extra
-keys are invalid. Rules code does not import Core.
+The D-08 `SEALED_BOX_V1` path was removed on 2026-12-09: an election with another
+or no scheme still gets the key check, but its tally yields INCONCLUSIVE `OTHER`,
+never PASS. Rules code does not import Core.
 
 ## Evidence and chain interface
 
@@ -59,8 +59,7 @@ Complete implementation coverage does not mean evidence is available or a
 deployment passed T01. Missing registry/state evidence yields `NODE_UNAVAILABLE`;
 missing Gateway anchor/proof evidence with a usable node yields
 `BATCH_NOT_ANCHORED`; unavailable views yield
-`VIEW_UNAVAILABLE`. At `TALLY`, null ElGamal shares or an undisclosed sealed-box key
-yield `KEY_NOT_REVEALED`. Zero or multiple `TALLY_PUBLISHED` events yield `OTHER`
+`VIEW_UNAVAILABLE`. At `TALLY`, null ElGamal shares yield `KEY_NOT_REVEALED`. Zero or multiple `TALLY_PUBLISHED` events yield `OTHER`
 with an explanation. Demonstrated violations take precedence over evidence gaps.
 Finalization conditions remain unchanged: incomplete evidence never becomes PASS.
 

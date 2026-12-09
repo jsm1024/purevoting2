@@ -44,7 +44,8 @@ organization and never creates findings; it only relays signatures made in the s
 ### 4.1 Core API
 1. **Elections:**
    - Create elections with `config_hash`, `public_key_hash` and a bucket-aligned window. The operator org comes from the registry, never from the login.
-   - Create the election's X25519 key pair; keep the private key until it is revealed at the TALLY checkpoint (D-23).
+   - Take the election key as the sum of the three organizations' registered ElGamal keys (D-30; the earlier X25519
+     key pair of D-08 / D-23 was removed on 2026-12-09).
    - Run the **creation check** once ELECTION_CREATED is ACCEPTED or DUPLICATE: read `electionState` and `electionGovernance` from the pinned node and compare them with the event. `creation_check` is PENDING, PASSED or MISMATCH. Node behind `block_number` → retry; unreachable for 60 s → LEDGER_UNAVAILABLE alert; `configHash == 0` 60 s after the node reached the block → MISMATCH (not found). Until PASSED, deliver no further outbox event of the election. Before M1 a dev-only node stub may return the expected values; it must be removed for T01.
    - Until the check is PASSED, refuse freeze, issue and admin actions. On MISMATCH, only deletion is possible.
 2. **Roster and links:**
@@ -83,8 +84,9 @@ organization and never creates findings; it only relays signatures made in the s
    - Relay signed reviews (out of scope in this version, D-31); status = the contract's `contract_status`.
 9. **Tally:**
    - Preconditions: CLOSE_FINAL accepted, outbox drained.
-   - Count one ballot per accepted BALLOT_RECEIVED ≤ final, check `H(sealed_ballot)`, validate the plaintext.
-   - Compute `result_hash` / `ballot_set_root`. Reveal the private key (`election_config`, ruleKey + staff only) from the TALLY checkpoint on.
+   - Count one ballot per accepted BALLOT_RECEIVED ≤ final, check `H(sealed_ballot)` and the ballot proofs, add the
+     valid ciphertexts and decrypt only the sums with every organization's share (D-30).
+   - Compute `result_hash` / `ballot_set_root`. Show the shares (`election_config`) from the TALLY checkpoint on.
 10. **Finalize:**
     - Same conditions as the contract: R1–R5 at TALLY, all FAIL / INCONCLUSIVE resolved or superseded, no CONFIRMED_ISSUE.
     - Apply FINALIZED only after ACCEPTED.
@@ -97,7 +99,7 @@ organization and never creates findings; it only relays signatures made in the s
 - **Voter web:**
   1. Read the token from the URL fragment.
   2. Generate the credential, store it and send `nullifier_hash` only.
-  3. Seal the ballot with the public key (libsodium sealed box), store it, then submit.
+  3. Encrypt the ballot with the election key (ElGamal with proofs, D-30), store it, then submit.
   4. Show the receipt and check it (`receipt_hash` computed locally); its status becomes ANCHORED when Core sees the BALLOT_RECEIVED anchored (poll Gateway `GET /v1/events/{event_id}`).
 - **Admin web:**
   - election setup, roster, link CSV and email summary, tally, finalize, alerts;

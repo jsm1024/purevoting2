@@ -1,14 +1,10 @@
 """Tally and finalization (core-api runTally / finalizeElection, README "Election state machine").
 
 CLOSED → TALLIED is strict: TALLIED is applied at once and kept even if the Gateway rejects TALLY_PUBLISHED (alert); the
-TALLY checkpoint is committed only after TALLY_PUBLISHED is ACCEPTED, and from it on the election private key is shown
-to the Rule Engine and staff (views.election_config). TALLIED → FINALIZED is permissive: FINALIZED only after
+TALLY checkpoint is committed only after TALLY_PUBLISHED is ACCEPTED, and from it on the organizations' decryption shares
+are shown to the Rule Engine and staff (views.election_config). TALLIED → FINALIZED is permissive: FINALIZED only after
 ELECTION_FINALIZED is ACCEPTED. The tally itself is the TALLY_PUBLISHED payload in the outbox (no second copy).
 """
-import json
-
-import nacl.exceptions
-import nacl.public
 from sqlalchemy import text
 
 from app import elgamal, hashing, ledger, lifecycle
@@ -51,25 +47,6 @@ def get(conn, e: dict) -> dict:
     return to_api(e, row.event)
 
 
-def valid_choice(plaintext: bytes, candidate_ids: set[str]) -> str | None:
-    """The candidate_id of a valid ballot, else None. Valid = UTF-8 JSON object with exactly one key "candidate_id"
-    whose value is one of the election's candidate_ids, compared after parsing (whitespace and key order do not
-    matter); a duplicated key is invalid, since a parser would silently keep only one of the values."""
-    pairs_seen: list[list] = []
-
-    def keep_pairs(pairs):
-        pairs_seen.append(pairs)
-        return dict(pairs)
-    try:
-        obj = json.loads(plaintext.decode("utf-8"), object_pairs_hook=keep_pairs)
-    except (UnicodeDecodeError, ValueError):
-        return None
-    if not isinstance(obj, dict) or len(pairs_seen[-1]) != 1 or list(obj) != ["candidate_id"]:
-        return None
-    cid = obj["candidate_id"]
-    return cid if isinstance(cid, str) and cid in candidate_ids else None
-
-
 def _accepted(conn, e: dict, final_k: int) -> tuple[list[str], list[tuple[dict, bytes | None]], int]:
     """(ballot_hash of every ACCEPTED BALLOT_RECEIVED with checkpoint <= final_k, [(payload, sealed bytes, or None when
     the row does not match its event or its hash)] in ballot_hash order, number of REJECTED ones)."""
@@ -97,24 +74,6 @@ def _accepted(conn, e: dict, final_k: int) -> tuple[list[str], list[tuple[dict, 
 
 def _candidate_ids(e: dict) -> list[str]:
     return sorted(c["candidate_id"] for c in e["candidates"])
-
-
-def _sealed_box_votes(e: dict, matched: list) -> tuple[dict, list[str]]:
-    box = nacl.public.SealedBox(nacl.public.PrivateKey(bytes(e["private_key"])))
-    candidate_ids = set(_candidate_ids(e))
-    votes, invalid = {cid: 0 for cid in candidate_ids}, []
-    for p, sealed in matched:
-        choice = None
-        if sealed is not None:
-            try:
-                choice = valid_choice(box.decrypt(sealed), candidate_ids)
-            except nacl.exceptions.CryptoError:
-                choice = None
-        if choice is None:
-            invalid.append(p["ballot_hash"])
-        else:
-            votes[choice] += 1
-    return votes, invalid
 
 
 def elgamal_aggregate(e: dict, matched: list) -> tuple[list, int, list[str]]:
@@ -157,14 +116,12 @@ def _elgamal_votes(conn, e: dict, matched: list) -> tuple[dict, list[str]]:
 
 def count(conn, e: dict, final_k: int, now: int) -> dict:
     """TALLY_PUBLISHED payload: one ballot per ACCEPTED BALLOT_RECEIVED with checkpoint <= final_k; REJECTED ones are
-    excluded; a row that does not match its event, a hash mismatch, or an undecryptable / invalid plaintext
-    (SEALED_BOX_V1) or failing proofs (ELGAMAL_ED25519_V1, where only aggregates are decrypted) is invalid."""
+    excluded; a row that does not match its event, a hash mismatch or failing proofs (ELGAMAL_ED25519_V1, where only
+    aggregates are decrypted) is invalid."""
     eid = e["election_id"]
+    _require_elgamal(e)
     accepted, matched, excluded = _accepted(conn, e, final_k)
-    if e["ballot_scheme"] == "ELGAMAL_ED25519_V1":
-        votes, invalid = _elgamal_votes(conn, e, matched)
-    else:
-        votes, invalid = _sealed_box_votes(e, matched)
+    votes, invalid = _elgamal_votes(conn, e, matched)
     if invalid:
         # no hashes in alert details (README PII); the hashes are in the published tally for review
         raise_alert(conn, eid, e["open_checkpoint"], "BALLOT_EXCLUDED", "core-api", now,
@@ -235,7 +192,8 @@ def _tally_inputs(conn, e: dict, final_k: int) -> tuple:
 
 def _require_elgamal(e: dict) -> None:
     if e["ballot_scheme"] != "ELGAMAL_ED25519_V1":
-        raise Problem(409, "INVALID_STATE_TRANSITION", "this election uses a sealed box, not decryption shares")
+        # an election from before D-30 (sealed box, removed 2026-12-09; see the sealedbox-baseline tag)
+        raise Problem(409, "INVALID_STATE_TRANSITION", "this election uses the removed sealed-box scheme")
 
 
 def tally_input(conn, e: dict) -> dict:

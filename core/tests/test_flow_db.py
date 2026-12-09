@@ -12,7 +12,6 @@ import time
 from urllib.parse import urlparse
 
 import httpx
-import nacl.public
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -21,7 +20,7 @@ URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 
 if URL:
-    from app import creation_check, db, hashing, ledger_compare, outbox
+    from app import creation_check, db, elgamal, hashing, ledger_compare, outbox
     from app.auth import hash_password
     from app.chain import NodeReader, set_reader
     from app.config import settings
@@ -33,6 +32,26 @@ if URL:
 
 RULE_KEY = "test-rule-key"
 B = 60   # demo bucket and checkpoint interval
+ORGS = ["org_commission", "org_neutral", "org_observer"]
+# D-30: every election is ElGamal, so the three organizations' keys are registered before each test (the secrets stay
+# here and give the decryption shares)
+TRUSTEES = {org: elgamal.trustee_keygen(org) for org in ORGS} if URL else {}
+
+
+def seal(pub: dict, credential: str, candidate_id: str) -> bytes:
+    """As the voter web: the ElGamal ballot for candidate_id, bound to H(credential)."""
+    ids = sorted(x["candidate_id"] for x in pub["candidates"])
+    return elgamal.encrypt_ballot(base64.b64decode(pub["public_key"]), pub["election_id"], hashing.H(credential),
+                                  len(ids), ids.index(candidate_id))
+
+
+def give_shares(c, eid: str) -> None:
+    """Every organization's decryption share of the aggregate Core publishes (the trustee tool's last step)."""
+    tin = c.get(f"/v1/public/elections/{eid}/tally-input").json()
+    agg = [(bytes.fromhex(x["a"]), bytes.fromhex(x["b"])) for x in tin["aggregate"]]
+    for org, (x, _) in TRUSTEES.items():
+        r = c.post(f"/v1/public/elections/{eid}/decryption-shares", json=elgamal.decryption_share(x, org, eid, agg))
+        assert r.status_code == 200, r.text
 
 
 @pytest.fixture()
@@ -51,6 +70,10 @@ def env():
     clock.frozen = t0
     username = "admin_" + secrets.token_hex(4)
     with db.get_engine().begin() as conn:
+        for org, (_, record) in TRUSTEES.items():
+            conn.execute(text("INSERT INTO credential.trustees (org_id, record) VALUES (:o, CAST(:r AS jsonb)) "
+                              "ON CONFLICT (org_id) DO UPDATE SET record = EXCLUDED.record"),
+                         {"o": org, "r": json.dumps(record)})
         conn.execute(text("INSERT INTO credential.staff_users (user_id, username, password_hash, org_id, role) "
                           "VALUES (:i, :u, :p, 'org_commission', 'admin')"),
                      {"i": ulid("usr"), "u": username, "p": hash_password("pw-123456")})
@@ -130,9 +153,8 @@ def test_week2_path(env):
     # ---- vote ----
     clock.frozen = start + 5
     cand = pub["candidates"][0]["candidate_id"]
-    sealed = nacl.public.SealedBox(nacl.public.PublicKey(base64.b64decode(pub["public_key"]))).encrypt(
-        json.dumps({"candidate_id": cand}).encode())
     credential = base64.urlsafe_b64encode(secrets.token_bytes(16)).rstrip(b"=").decode()
+    sealed = seal(pub, credential, cand)
     nullifier = hashing.H(credential)
     r = c.post("/v1/credentials:redeem", json={"election_id": eid, "token": tokens[0], "nullifier_hash": nullifier})
     assert r.status_code == 200, r.text
@@ -736,25 +758,19 @@ def test_tally_and_finalize(env):
     pub = c.get(f"/v1/public/elections/{eid}").json()
     assert pub["status"] == "OPEN"
     kim, lee = sorted(x["candidate_id"] for x in pub["candidates"])
-    box = nacl.public.SealedBox(nacl.public.PublicKey(base64.b64decode(pub["public_key"])))
 
-    # browser plaintext (no spaces), Python plaintext (": "), and an invalid one (not a candidate)
-    plaintexts = [json.dumps({"candidate_id": kim}, separators=(",", ":")).encode(),
-                  json.dumps({"candidate_id": lee}).encode(), json.dumps({"candidate_id": kim}).encode(),
-                  json.dumps({"candidate_id": "cand_nobody"}).encode()]
+    # an invalid ballot never enters (proofs checked at submission); invalid rows at tally are in the next test
     clock.frozen = start + 5
     assert c.post(f"/v1/elections/{eid}/tally", headers=auth).json()["code"] == "INVALID_STATE_TRANSITION"
-    invalid_hash, sealed_hashes = None, []
-    for tok, plain in zip(tokens, plaintexts):
+    sealed_hashes = []
+    for tok, choice in zip(tokens, [kim, lee, kim]):
         cred = base64.urlsafe_b64encode(secrets.token_bytes(16)).rstrip(b"=").decode()
         assert c.post("/v1/credentials:redeem", json={"election_id": eid, "token": tok,
                                                       "nullifier_hash": hashing.H(cred)}).status_code == 200
-        sealed = box.encrypt(plain)
+        sealed = seal(pub, cred, choice)
         assert c.post("/v1/ballots", json={"election_id": eid, "credential": cred,
                                            "sealed_ballot": base64.b64encode(sealed).decode()}).status_code == 201
         sealed_hashes.append(hashing.H(sealed))
-        if b"cand_nobody" in plain:
-            invalid_hash = hashing.H(sealed)
 
     # close; tally refused until the outbox is drained
     clock.frozen = end
@@ -778,12 +794,15 @@ def test_tally_and_finalize(env):
     # the Gateway REJECTED Lee's ballot instead: it is excluded, not counted
     with db.get_engine().begin() as conn:
         conn.execute(text("UPDATE credential.outbox SET status = 'REJECTED' WHERE event_id = :v"), {"v": lee_event})
+    r = c.post(f"/v1/elections/{eid}/tally", headers=auth)
+    assert r.status_code == 409 and r.json()["code"] == "AWAITING_DECRYPTION_SHARES"
+    give_shares(c, eid)
 
     r = c.post(f"/v1/elections/{eid}/tally", headers=auth)
     assert r.status_code == 200, r.text
     t = r.json()
-    assert t["ballot_count"] == 2 and t["invalid_ballots"] == 1 and t["excluded_ballots"] == 1
-    assert t["invalid_ballot_hashes"] == [invalid_hash]
+    assert t["ballot_count"] == 2 and t["invalid_ballots"] == 0 and t["excluded_ballots"] == 1
+    assert t["invalid_ballot_hashes"] == []
     assert {x["candidate_id"]: x["votes"] for x in t["results"]} == {kim: 2, lee: 0}           # 0 votes listed
     accepted = [h for i, h in enumerate(sealed_hashes) if i != 1]
     assert t["ballot_set_root"] == hashing.merkle_root(sorted(accepted))      # recomputed independently
@@ -793,7 +812,7 @@ def test_tally_and_finalize(env):
     assert c.get(f"/v1/elections/{eid}/tally", headers=auth).json() == t
     assert c.get(f"/v1/elections/{eid}", headers=auth).json()["status"] == "TALLIED"       # strict: at once
 
-    # TALLY checkpoint only after TALLY_PUBLISHED is ACCEPTED; the private key from it on (rule key, staff)
+    # TALLY checkpoint only after TALLY_PUBLISHED is ACCEPTED; the decryption shares from it on, never a private key
     rk = {"X-Service-Key": RULE_KEY}
     reasons = [x["reason"] for x in c.get("/internal/v1/checkpoints", params={"election_id": eid},
                                           headers=rk).json()["items"]]
@@ -805,10 +824,8 @@ def test_tally_and_finalize(env):
     assert tally_cp["ledger_status"] == "ACCEPTED"
     cfg = c.get("/internal/v1/views/election_config", params={"election_id": eid, "checkpoint": tally_cp["checkpoint"]},
                 headers=rk).json()["rows"][0]
-    assert cfg["status"] == "TALLIED" and cfg["private_key"] is not None
-    agent = c.get("/internal/v1/views/election_config", params={"election_id": eid},
-                  headers={"X-Service-Key": "test-agent-key"})
-    assert agent.status_code == 403 or agent.json()["rows"][0]["private_key"] is None     # never to the agent
+    assert cfg["status"] == "TALLIED" and cfg["private_key"] is None
+    assert [s["org_id"] for s in cfg["decryption_shares"]] == ORGS
 
     # finalize: needs R1–R5 at the TALLY checkpoint and every FAIL / INCONCLUSIVE resolved
     r = c.post(f"/v1/elections/{eid}:finalize", headers=auth)
@@ -854,7 +871,7 @@ def test_tally_and_finalize(env):
 
 def test_tally_invalid_rows_and_rejected_publish(env):
     """Rows that do not match their ledger event are invalid (alert without hashes); a REJECTED
-    TALLY_PUBLISHED keeps TALLIED (strict) but commits no TALLY checkpoint, so the key is never revealed."""
+    TALLY_PUBLISHED keeps TALLIED (strict) but commits no TALLY checkpoint, so no decryption share is shown."""
     c, auth, t0 = env["client"], env["auth"], env["t0"]
     start, end = t0 + 10 * B, t0 + 20 * B
     eid = c.post("/v1/elections", headers=auth, json={
@@ -872,14 +889,13 @@ def test_tally_invalid_rows_and_rejected_publish(env):
     deliver_until_idle(eid)
     pub = c.get(f"/v1/public/elections/{eid}").json()
     kim = sorted(x["candidate_id"] for x in pub["candidates"])[0]
-    box = nacl.public.SealedBox(nacl.public.PublicKey(base64.b64decode(pub["public_key"])))
     clock.frozen = start + 5
     hashes = []
     for ln in lines[1:4]:
         cred = base64.urlsafe_b64encode(secrets.token_bytes(16)).rstrip(b"=").decode()
         c.post("/v1/credentials:redeem", json={"election_id": eid, "token": ln.rsplit("#t=", 1)[1],
                                                "nullifier_hash": hashing.H(cred)})
-        sealed = box.encrypt(json.dumps({"candidate_id": kim}).encode())
+        sealed = seal(pub, cred, kim)
         hashes.append(hashing.H(sealed))
         assert c.post("/v1/ballots", json={"election_id": eid, "credential": cred,
                                            "sealed_ballot": base64.b64encode(sealed).decode()}).status_code == 201
@@ -896,6 +912,7 @@ def test_tally_invalid_rows_and_rejected_publish(env):
                               "WHERE election_id = :e AND event->'payload'->>'ballot_hash' = :h"),
                          {"f": field, "z": "0" * 64, "e": eid, "h": h})
     fake_gateway.state.reject_types.add("TALLY_PUBLISHED")
+    give_shares(c, eid)                                          # of the one ballot still valid
     t = c.post(f"/v1/elections/{eid}/tally", headers=auth).json()
     assert t["ballot_count"] == 1 and t["invalid_ballots"] == 2
     assert t["invalid_ballot_hashes"] == sorted(hashes[:2])
@@ -910,7 +927,7 @@ def test_tally_invalid_rows_and_rejected_publish(env):
     cps = c.get("/internal/v1/checkpoints", params={"election_id": eid}, headers=rk).json()["items"]
     assert all(x["reason"] != "TALLY" for x in cps)                                        # no TALLY checkpoint
     cfg = c.get("/internal/v1/views/election_config", params={"election_id": eid}, headers=rk).json()["rows"][0]
-    assert cfg["private_key"] is None                                                      # key never revealed
+    assert cfg["private_key"] is None and cfg["decryption_shares"] is None                 # nothing shown
     alerts = c.get(f"/v1/elections/{eid}/audit-alerts", headers=auth).json()["items"]
     assert any(a["kind"] == "TRANSITION_REJECTED" for a in alerts)
     assert c.post(f"/v1/elections/{eid}:finalize", headers=auth).json()["code"] == "INVALID_STATE_TRANSITION"
@@ -960,8 +977,7 @@ def test_close_when_all_voted(env):
     scheduler_tick([eid])
     deliver_until_idle(eid)
     pub = c.get(f"/v1/public/elections/{eid}").json()
-    box = nacl.public.SealedBox(nacl.public.PublicKey(base64.b64decode(pub["public_key"])))
-    sealed = base64.b64encode(box.encrypt(json.dumps({"candidate_id": pub["candidates"][0]["candidate_id"]}).encode()))
+    kim = pub["candidates"][0]["candidate_id"]
 
     def close():
         return c.post(f"/v1/elections/{eid}:close", headers=auth)
@@ -977,8 +993,9 @@ def test_close_when_all_voted(env):
         creds.append(cred)
         assert close().status_code == 409                       # a token unused, or a credential without a ballot
     for i, cred in enumerate(creds):
+        sealed = base64.b64encode(seal(pub, cred, kim)).decode()
         assert c.post("/v1/ballots", json={"election_id": eid, "credential": cred,
-                                           "sealed_ballot": sealed.decode()}).status_code == 201
+                                           "sealed_ballot": sealed}).status_code == 201
         if i < len(creds) - 1:
             assert close().status_code == 409
     settings.all_voted_close = False                           # a Gateway that cannot record ALL_VOTED yet
@@ -1005,6 +1022,7 @@ def test_close_when_all_voted(env):
     assert redeem.json()["code"] == "ELECTION_NOT_OPEN"
     clock.frozen = start + 5 * B
     deliver_until_idle(eid)
+    give_shares(c, eid)
     assert c.post(f"/v1/elections/{eid}/tally", headers=auth).status_code == 200
     settings.all_voted_close = False
 
@@ -1025,11 +1043,10 @@ def test_close_when_all_voted_refused_in_last_bucket(env):
     scheduler_tick([eid])
     deliver_until_idle(eid)
     pub = c.get(f"/v1/public/elections/{eid}").json()
-    box = nacl.public.SealedBox(nacl.public.PublicKey(base64.b64decode(pub["public_key"])))
     clock.frozen = end - 10                                    # last bucket: closed_at would be window_end
     cred = base64.urlsafe_b64encode(secrets.token_bytes(16)).rstrip(b"=").decode()
     c.post("/v1/credentials:redeem", json={"election_id": eid, "token": tok, "nullifier_hash": hashing.H(cred)})
-    sealed = box.encrypt(json.dumps({"candidate_id": pub["candidates"][0]["candidate_id"]}).encode())
+    sealed = seal(pub, cred, pub["candidates"][0]["candidate_id"])
     assert c.post("/v1/ballots", json={"election_id": eid, "credential": cred,
                                        "sealed_ballot": base64.b64encode(sealed).decode()}).status_code == 201
     settings.all_voted_close = True
@@ -1050,31 +1067,27 @@ def test_elgamal_tally_with_organization_shares(env, tmp_path):
     body = {"title": "ElGamal", "window_start": iso(start), "window_end": iso(end), "time_bucket_seconds": B,
             "checkpoint_interval_seconds": B, "candidates": [{"name": "Kim"}, {"name": "Lee"}, {"name": "Park"}],
             "org_ids": orgs, "approval_threshold": 2}
-    settings.ballot_scheme = "ELGAMAL_ED25519_V1"
-    try:
-        with db.get_engine().begin() as conn:
-            conn.execute(text("DELETE FROM credential.trustees WHERE org_id = ANY(:o)"), {"o": orgs})
-        r = c.post("/v1/elections", headers=auth, json=body)
-        assert r.status_code == 422 and r.json()["code"] == "TRUSTEES_NOT_REGISTERED"
-        keys = {}
-        for org in orgs:
-            secret_file, public_file = tmp_path / f"{org}.secret.json", tmp_path / f"{org}.public.json"
-            assert trustee.main(["keygen", "--org", org, "--secret", str(secret_file)]) == 0
-            keys[org] = json.loads(secret_file.read_text())
-            public_file.write_text(json.dumps(keys[org]["record"]))
-            with pytest.raises(SystemExit):                     # a secret file is never registered
-                register_trustee.main(["--file", str(secret_file)])
-            assert register_trustee.main(["--file", str(public_file)]) == 0
-            assert register_trustee.main(["--file", str(public_file)]) == 0          # same key again: unchanged
-        r = c.post("/v1/elections", headers=auth, json=body | {"candidates": [{"name": f"C{i}"} for i in range(16)]})
-        assert r.status_code == 422                                                    # too many for the ballot size
-        eid = c.post("/v1/elections", headers=auth, json=body).json()["election_id"]
-    finally:
-        settings.ballot_scheme = "SEALED_BOX_V1"
+    with db.get_engine().begin() as conn:
+        conn.execute(text("DELETE FROM credential.trustees WHERE org_id = ANY(:o)"), {"o": orgs})
+    r = c.post("/v1/elections", headers=auth, json=body)
+    assert r.status_code == 422 and r.json()["code"] == "TRUSTEES_NOT_REGISTERED"
+    keys = {}
+    for org in orgs:
+        secret_file, public_file = tmp_path / f"{org}.secret.json", tmp_path / f"{org}.public.json"
+        assert trustee.main(["keygen", "--org", org, "--secret", str(secret_file)]) == 0
+        keys[org] = json.loads(secret_file.read_text())
+        public_file.write_text(json.dumps(keys[org]["record"]))
+        with pytest.raises(SystemExit):                     # a secret file is never registered
+            register_trustee.main(["--file", str(secret_file)])
+        assert register_trustee.main(["--file", str(public_file)]) == 0
+        assert register_trustee.main(["--file", str(public_file)]) == 0          # same key again: unchanged
+    r = c.post("/v1/elections", headers=auth, json=body | {"candidates": [{"name": f"C{i}"} for i in range(16)]})
+    assert r.status_code == 422                                                    # too many for the ballot size
+    eid = c.post("/v1/elections", headers=auth, json=body).json()["election_id"]
     with db.get_engine().connect() as conn:
-        row = conn.execute(text("SELECT private_key, trustee_keys FROM credential.elections WHERE election_id = :e"),
+        row = conn.execute(text("SELECT ballot_scheme, trustee_keys FROM credential.elections WHERE election_id = :e"),
                            {"e": eid}).one()
-    assert row.private_key is None and [t["org_id"] for t in row.trustee_keys] == orgs     # no whole key anywhere
+    assert row.ballot_scheme == "ELGAMAL_ED25519_V1" and [t["org_id"] for t in row.trustee_keys] == orgs
     c.put(f"/v1/elections/{eid}/roster", headers=auth,
           json={"voters": [{"external_ref": f"g{i}", "name": "n"} for i in range(5)]})
     clock.frozen = t0 + B

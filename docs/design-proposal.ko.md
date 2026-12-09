@@ -1,6 +1,6 @@
 # PureVoting 2.0 설계안
 
-> 기준일 2026-12-08 · 기준 커밋 `038e33a`(main, 코드는 `66d37f8`과 같고 문서만 다름) · 계약 `contracts/` v1.2.6 · 범위 결정 D-31 반영(2026-11-27) · 결함 시험 본 실행 반영(2026-11-29, 커밋 `51c43eb`) · 확정 거부 시험 반영(2026-12-01) · 반복 실행(seed 2–3) 반영(2026-12-01, 커밋 `038e33a`)
+> 기준일 2026-12-09 · 시험 결과의 기준 커밋 `038e33a`(코드는 `66d37f8`과 같음) · 12-09 이전 암호화 방식(봉인 상자) 코드 삭제(결정 v1.10) · 계약 `contracts/` v1.3.0 · 범위 결정 D-31 반영(2026-11-27) · 결함 시험 본 실행 반영(2026-11-29, 커밋 `51c43eb`) · 확정 거부 시험 반영(2026-12-01) · 반복 실행(seed 2–3) 반영(2026-12-01, 커밋 `038e33a`)
 >
 > 이 문서는 그동안의 작업을 따라오지 않은 분이 프로젝트 전체를 한 번에 파악할 수 있도록 쓴 요약입니다.
 > 세부 규칙의 기준은 `contracts/`(인터페이스), `docs/decisions.md`(결정 D-01–D-31), `docs/threat-model.md`(위협 모델)이며,
@@ -274,7 +274,7 @@ Core는 finding을 숨기거나 바꿀 수 없습니다(본문 해시가 체인 
 | D-30 | 표의 비밀 | 세 기관 키의 합으로 암호화한 지수형 ElGamal 표, 후보별 합계만 조각으로 복호화. v1.7: 기관별 계정과 브라우저 복호화 |
 | D-31 | 이번 버전의 범위 | 기관 서명을 거치는 명단 정정·무효와 finding 서명 검토(확정 정족수 포함)를 범위에서 제외. 선거 흐름에 필요하지 않음(팀장 결정) |
 
-D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 공개)은 `BALLOT_SCHEME=SEALED_BOX_V1`로 되돌릴 때만 적용되는 이전 방식이며, 그 구현은 팀장 PC의 `sealedbox-baseline` 태그로 보관돼 있습니다(GitHub에는 올리지 않음). main 코드에도 이전 방식이 선택지로 남아 있으며 `core/app/config.py`의 기본값은 `SEALED_BOX_V1`입니다. compose 파일이 `BALLOT_SCHEME=ELGAMAL_ED25519_V1`을 넘기므로 시연과 시험은 모두 ElGamal로 실행했습니다.
+D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 공개)은 이전 방식입니다. 2026-12-09에 main 코드(Core, 웹, 규칙 엔진)와 `BALLOT_SCHEME` 설정에서 지웠고, 이제 ElGamal(D-30)만 씁니다(결정 v1.10, 계약 v1.3.0). 지운 구현은 팀장 PC의 `sealedbox-baseline` 태그로 보관돼 있습니다(GitHub에는 올리지 않음).
 
 ---
 
@@ -326,16 +326,15 @@ D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 �
 | 문서 | 내용 | 실제 |
 |---|---|---|
 | `README.md` 3행 | "rule-first AI audit agent" | 감사 보고서 생성기는 AI를 쓰지 않는 템플릿 방식(D-15, `model.provider = "none"`) |
-| `README.md` 4, 8행 | "contracts v1.0 frozen", 결정 "D-01–D-29" | 계약 v1.2.6, 결정은 D-31까지 |
-| `docs/data-flow.ko.md` 6, 22–23, 43, 48, 54, 56, 72, 97–99행 | 게이트웨이·웹 암호화·앵커·finding 기록·확정 조건이 "미구현"(기준일 11-06), 표는 봉인 상자 | 모두 구현됨, 기본 방식은 ElGamal. 95행(명단 정정·무효 서명)과 "검토 정족수"는 범위에서 제외(D-31) |
+| `README.md` 4, 8행 | "contracts v1.0 frozen", 결정 "D-01–D-29" | 계약 v1.3.0, 결정은 D-31까지(결정 기록 v1.10) |
+| `docs/data-flow.ko.md` 6, 22–23, 48, 54, 56, 72, 97–99행 | 게이트웨이·앵커·finding 기록·확정 조건이 "미구현"(기준일 11-06) | 모두 구현됨. 95행(명단 정정·무효 서명)과 "검토 정족수"는 범위에서 제외(D-31) |
 | `docs/decisions.ko.md` 342행, `docs/decisions.md` 526행 | "R5는 아직 증명·합계·조각을 검증하지 않음" | `rules/purevoting_rules/tally_elgamal.py`에 구현됨 |
 | `docs/decisions.ko.md` 30, 169행, `docs/decisions.md` 26행 | 전원 투표 마감의 R4 검사는 "예정" | `rules/purevoting_rules/admin_audit.py` 453행부터 구현됨 |
-| `docs/system-design.ko.md` 155행 | "선관위가 개인키를 공개" | 기본 방식(D-30)에는 통째의 개인키가 없음 |
 | `docs/threat-model.md` 4행, `docs/test-plan.md` 7행 | "설계만, 구현·시험된 것 없음" | 7절 참고 |
-| `web/README.md` 20, 25행 | 표는 봉인 상자, 승인·검토 화면은 11-14–11-17 예정 | 기본은 ElGamal, 승인·검토 화면은 범위에서 제외(D-31) |
+| `web/README.md` 25행 | 승인·검토 화면은 11-14–11-17 예정 | 승인·검토 화면은 범위에서 제외(D-31) |
 | `ledger/README.md` 1행 | "stage 3a: contract skeleton" | 계약은 확정·finding 기록까지 구현 |
 | `tests/scenarios/SETUP_T05_T08.md` 43행 | `roster_chain_breaks`·`root_mismatches`가 미구현 | 규칙 엔진에 구현됨 |
-| `contracts/README.md` 1행 | 제목이 "v1.1" | 계약 최신판은 v1.2.6(`contracts/CHANGELOG.md`) |
+| `contracts/README.md` 1행 | 제목이 "v1.1" | 계약 최신판은 v1.3.0(`contracts/CHANGELOG.md`) |
 | `.env.example` 9행 | `MAILHOG_UI_PORT` | 어느 compose 서비스도 쓰지 않음(D-16: MailHog 미사용) |
 
 ---
@@ -354,6 +353,7 @@ D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 �
 | 11-29 | 결함 시험 본 실행: 15개 변형, 시연 설정, seed 1(7.3절) |
 | 11-30 | PR #15(템플릿 감사 보고서 + 평가 도구) 병합 |
 | 12-01 | 확정 거부 시험(E2): T08a·T08b(7.4절). 시간에 민감한 6개 변형 반복 실행(seed 2–3, 7.3절) |
+| 12-09 | 이전 암호화 방식(봉인 상자, D-08·D-23) 코드 삭제: Core·웹·규칙 엔진·시험 도구, 계약 v1.3.0, 결정 v1.10. Core 시험 102개, 규칙 엔진 시험 630개, 웹 시험 51개 통과. 위 시험 결과는 삭제 전 코드(ElGamal로 실행)의 것 |
 
 ### 7.2 종단간 확인(시연 스택)
 
@@ -469,7 +469,7 @@ D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 �
 | 기능 | 파일 | 주요 함수·항목 |
 |---|---|---|
 | 앱 시작, 백그라운드 루프(스케줄러 1초, outbox 1초, outbox–원장 대조 30초), `/healthz`·`/readyz` | `core/app/main.py` | `scheduler_tick`, `lifespan`, `readyz`(DB·체인 설정·마이그레이션 확인) |
-| 설정(환경 변수) | `core/app/config.py` | `Settings`(`gateway_url`, 서비스 키, `pinned_node_url`, `confirmation_depth`, `creation_check_mode`, `ballot_scheme`, `all_voted_close`, SMTP) |
+| 설정(환경 변수) | `core/app/config.py` | `Settings`(`gateway_url`, 서비스 키, `pinned_node_url`, `confirmation_depth`, `creation_check_mode`, `all_voted_close`, SMTP) |
 | 공개 경로(투표자·개표·로그인) | `core/app/routes_public.py` | `public_election`, `redeem`(`/v1/credentials:redeem`), `ballots`(`/v1/ballots`), `tally_input`, `decryption_share`, `receipt`·`_resolve_anchor`(게이트웨이에 앵커 여부 조회), `login` |
 | 직원 경로(선거·명단·링크·개표·확정·감사 조회) | `core/app/routes_staff.py` | `create_election`, `delete_election`, `replace_roster`, `read_roster`, `freeze`, `close`, `issue_tokens`, `run_tally`, `get_tally`, `finalize`, `staff_view`, `staff_alerts`, `staff_findings` |
 | 내부 경로(규칙 엔진·보고서 생성기·게이트웨이용) | `core/app/routes_internal.py` | `list_elections`, `list_checkpoints`, `read_view`(`?checkpoint=k`), `read_view_row`, `store_finding`, `list_findings`, `get_finding`, `raise_audit_alert`, `list_audit_alerts` |
@@ -507,7 +507,7 @@ D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 �
 |---|---|---|
 | 경로 구성 | `web/src/App.tsx`, `web/src/main.tsx`, `web/src/Home.tsx` | `/vote/:electionId`, `/receipt`, `/admin/login`, `/admin`, `/admin/new`, `/admin/elections/:electionId` |
 | 투표자: 링크 토큰 읽기, 브라우저 투표권 생성, redeem, 투표 | `web/src/voter/VotePage.tsx`, `web/src/api/real.ts` | `VotePage`, `randomCredential`; `getPublicElection`, `redeemToken`, `submitBallot` |
-| 투표자: 브라우저 암호화 | `web/src/crypto/seal.ts`, `web/src/crypto/elgamal.ts` | `sealBallot`(ElGamal 분기); `encryptBallot`(0/1·합 증명) |
+| 투표자: 브라우저 암호화 | `web/src/crypto/seal.ts`, `web/src/crypto/elgamal.ts` | `sealBallot`; `encryptBallot`(0/1·합 증명) |
 | 투표자: 영수증 확인 | `web/src/voter/ReceiptLookup.tsx`, `web/src/api/real.ts` | `ReceiptLookup`; `getReceipt` |
 | 직원 로그인·화면 틀 | `web/src/admin/Login.tsx`, `web/src/admin/AdminLayout.tsx` | `Login`, `AdminLayout`; `real.login`, `currentAccount` |
 | 선거 만들기·목록 | `web/src/admin/CreateElection.tsx`, `web/src/admin/ElectionList.tsx` | `CreateElection`, `ElectionList` |
@@ -615,7 +615,7 @@ D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 �
 | `contracts/hashing.md` | 정규화·해시·머클·서명 다이제스트 규격 |
 | `contracts/chain-interface.md` | 계약 함수·이벤트와 원장 이벤트의 대응 |
 | `contracts/ballot-elgamal.md` | ElGamal 표, 증명, 복호화 조각, R5 검증 |
-| `contracts/CHANGELOG.md` | 계약 판 변경 이력(v1.2.6) |
+| `contracts/CHANGELOG.md` | 계약 판 변경 이력(v1.3.0) |
 | `contracts/examples/` | 스키마별 맞는 예·틀린 예 |
 | `tests/vectors/hash-vectors.json`, `tests/vectors/elgamal-vectors.json` | 모든 모듈이 재현해야 하는 공유 벡터 |
 | `tools/validate_contracts.py`, `tools/make_hash_vectors.py`, `tools/make_elgamal_vectors.py` | 규격 검사, 벡터 생성 |
@@ -640,7 +640,7 @@ D-08(봉인 상자 암호화)과 D-23(선관위 단독 키 보관, 개표 뒤 �
 
 | 기능 | 파일 | 주요 항목 |
 |---|---|---|
-| 기본 스택 | `docker-compose.yml` | `db`(PostgreSQL 16.4, `track_commit_timestamp=off`), `core`(`BALLOT_SCHEME=ELGAMAL_ED25519_V1`), `web`(nginx, 유일한 입구), `ledger-gateway`(`--profile mock`: 가짜 게이트웨이) |
+| 기본 스택 | `docker-compose.yml` | `db`(PostgreSQL 16.4, `track_commit_timestamp=off`), `core`(표는 항상 ElGamal), `web`(nginx, 유일한 입구), `ledger-gateway`(`--profile mock`: 가짜 게이트웨이) |
 | 통합(시연) 스택 | `docker-compose.integration.yml` | `node-commission`, `node-observer`, `node-neutral`, 실제 `ledger-gateway`(`node-neutral`로 전송), `rule-engine`, `audit-agent` |
 | 한 번만 실행하는 작업 | `docker-compose.integration.yml` | `chain-init`(`tools/chain_init_job.py`), `contract-build`(solc 0.8.28), `registry-setup`(`tools/registry_setup_job.sh`), `staff-setup`(`app.scripts.create_staff`, 선관위 admin 1개) |
 | 기관 복호화 키 생성·등록, 세 기관 복호화 묶음 실행(시연 보조) | `tools/trustees.sh` | `keygen`, `decrypt <election>` |

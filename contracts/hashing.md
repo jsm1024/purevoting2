@@ -14,7 +14,7 @@ Every component MUST compute these values exactly as written; R4/R5 compare them
 | `node(l, r)` | `H(l + r)` where `l`, `r` are 64-char hex strings concatenated as ASCII text (128 chars) |
 | `merkle_root([x1..xn])` | Leaves are the given hex strings, in the given order. Pair adjacent nodes left to right with `node`; if a level has an odd count, the last node is carried up unchanged. Root of one leaf = that leaf. Empty list = `H("")` |
 | `set_root([x..])` | `merkle_root(sorted ascending, duplicates removed)` |
-| base64 text | Base64 values inside hashed objects or hashed view rows (sealed_ballot, public_key, private_key) use standard RFC 4648 §4 base64 with padding, no line breaks |
+| base64 text | Base64 values inside hashed objects or hashed view rows (sealed_ballot, public_key) use standard RFC 4648 §4 base64 with padding, no line breaks |
 | timestamp text | Timestamps inside hashed objects use exactly `YYYY-MM-DDTHH:MM:SSZ` (UTC, no fractional seconds) — enforced by `common.schema.json#/$defs/Timestamp` |
 | sort order | Everywhere in this file "sorted" means ascending by Unicode code point of the string (= byte order for the ASCII keys/hex used here) |
 

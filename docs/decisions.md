@@ -40,6 +40,9 @@
 > configuration); T04-lastbucket and the T15 variants run twice more (seeds 2–3) because their outcome depends on
 > wall-clock timing. Results per variant (which component blocks or detects each attack), no metrics over seeds.
 > Team-lead decision.
+> 2026-12-09 v1.10: D-30 is the only ballot scheme — the D-08 sealed box, D-23 (the commission's private key revealed
+> after the tally) and the `BALLOT_SCHEME` rollback setting are removed from Core, the web and the Rule Engine (contracts
+> v1.3.0). The removed code stays at the tag `sealedbox-baseline`. Team-lead decision.
 > History: drafts v0.1–v0.18 were revised after supervisor reviews 1–17; the Korean original with the full history is
 > `decisions.ko.md`. If the two differ, this English version applies (D-19).
 
@@ -54,7 +57,7 @@
 | D-05 | Languages | Python (FastAPI) servers, TypeScript (React) web; Solidity contract (EVM, D-02) | All | Confirmed |
 | D-06 | Database | PostgreSQL, **one database, two schemas** (credential / ballot, different DB roles); Rule Engine and AI have no DB access | Seungmin | Confirmed |
 | D-07 | Anonymous credential | **The browser generates the credential**; the server registers only its hash (in the same transaction as the link use) | Seungmin | Confirmed |
-| D-08 | Ballot encryption | Sealed with the election public key (libsodium sealed box), decrypted after closing (v1.6: replaced by D-30 unless `BALLOT_SCHEME=SEALED_BOX_V1`) | Seungmin | Confirmed (v1.6: superseded by D-30 by default) |
+| D-08 | Ballot encryption | Sealed with the election public key (libsodium sealed box), decrypted after closing (v1.6: replaced by D-30; v1.10: removed) | Seungmin | Superseded by D-30 (v1.10: code removed) |
 | D-09 | Lost link / credential | **A used link is never re-enabled.** Only a lost unused link is reissued after approval (TOKEN_REISSUE, optional). A lost credential = abstention | Seungmin | Confirmed |
 | D-10 | Voter-side time precision | Ledger and views keep only bucketed times and checkpoint numbers (bucket 60 s in the web, not enforced per roster size since v1.4); window bounds aligned to buckets | Seungmin, Harits, Anik | Confirmed (v1.4 change) |
 | D-11 | Approvals | Roster amendment, link reissue, window change, early close, void: approval by **threshold** orgs other than the requester, each signing with its own key; signatures verified on chain (v1.5: no approval for a close once every voter has voted; v1.8: out of scope, D-31) | Harits, Seungmin | Confirmed (v1.5 exception; v1.8: out of scope, D-31) |
@@ -69,7 +72,7 @@
 | D-20 | Contract change process | PRs only, owners notified, no mandatory approval | All | Confirmed |
 | D-21 | Organization signing keys | Each org's node account registers its own key in the **on-chain registry**; the commission cannot set keys; approvers keep their org's key | Harits, Seungmin | Confirmed |
 | D-22 | Who judges voter-side violations | Per-event checks (window, duplicates) in Gateway software; the chain checks batch time ranges and system events (state machine, approval signatures) | Harits | Confirmed |
-| D-23 | Election private key | MVP: held by the commission, **revealed after the tally** so auditors can recount (R5); threshold decryption is future work (v1.6: D-30 has no whole private key) | Seungmin | Confirmed (v1.6: SEALED_BOX_V1 only) |
+| D-23 | Election private key | MVP: held by the commission, **revealed after the tally** so auditors can recount (R5); threshold decryption is future work (v1.6: D-30 has no whole private key) | Seungmin | Superseded by D-30 (v1.10: removed) |
 | D-24 | Finalization and review authority | Rule Engine records findings on the ledger; FAIL / INCONCLUSIVE resolved only by signed reviews of ≥ threshold orgs **other than the operator**; the contract checks at finalization; AI reports optional (v1.8: signed reviews and their quorum out of scope, D-31) | Seungmin, Anik, Harits | Confirmed (v1.8: reviews out of scope, D-31) |
 | D-25 | Rule Engine operator | ruleKey held and operated by an org other than the commission and the Gateway operator (demo: observer, v1.1) | All | Confirmed (v1.1) |
 | D-26 | Gateway operator | Neutral org. It can delay relaying but cannot forge signed approvals, reviews or findings; signers can submit directly on chain | Harits | Confirmed |
@@ -504,9 +507,10 @@
   - **R5:** instead of a revealed key the election_config view shows the shares from the TALLY checkpoint
     (`KEY_NOT_REVEALED` = shares missing). The R5 checks of the proofs, sums and shares are specified in
     `contracts/ballot-elgamal.md` section 6 (2026-11-16, contracts v1.2.2) and are Anik's work.
-  - **Rollback:** `BALLOT_SCHEME=SEALED_BOX_V1` restores D-08 / D-23 for new elections; elections keep the scheme they
-    were created with. The previous implementation is tagged `sealedbox-baseline`. An existing database needs
-    `core/db/migrations/001_elgamal.sql` once (adds columns and tables, deletes nothing).
+  - **Rollback (until v1.10):** `BALLOT_SCHEME=SEALED_BOX_V1` restored D-08 / D-23 for new elections. v1.10
+    (2026-12-09) removed that setting and the sealed-box code; ElGamal is the only scheme. The previous implementation
+    is tagged `sealedbox-baseline`. A database created before D-30 needs `core/db/migrations/001_elgamal.sql` once
+    (adds columns and tables, deletes nothing); its sealed-box elections can no longer be tallied.
 - **Organization web screens (v1.7):**
   - Staff accounts per organization, role `approver` as core-api.openapi.yaml already defines for staff of the other
     organizations (`create_staff --org org_observer --role approver`, the same for org_neutral);

@@ -70,9 +70,10 @@ def cast(conn, e: dict, credential: str, sealed_b64: str, t: int) -> tuple[int, 
         raise Refused(403, "CREDENTIAL_UNKNOWN", subject_hash=nullifier_hash)
     if not _is_open(e, t):
         raise Refused(409, "ELECTION_NOT_OPEN", subject_hash=nullifier_hash)
-    if e["ballot_scheme"] == "ELGAMAL_ED25519_V1" and elgamal.verify_ballot(
+    if e["ballot_scheme"] != "ELGAMAL_ED25519_V1" or elgamal.verify_ballot(
             sealed, bytes(e["public_key"]), eid, nullifier_hash, len(e["candidates"])) is None:
-        # D-30: a ballot that is not one 1 and the rest 0 never enters (its proofs bind it to this credential)
+        # D-30: a ballot that is not one 1 and the rest 0 never enters (its proofs bind it to this credential); an
+        # election from before D-30 (sealed box, removed 2026-12-09) takes no ballot
         raise Problem(400, "VALIDATION_ERROR", "sealed_ballot proofs do not verify")
 
     payload = {"nullifier_hash": nullifier_hash, "ballot_hash": ballot_hash, "receipt_hash": receipt_hash}
